@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36" fill="none">
+  <rect width="36" height="36" rx="10" fill="url(#pvGrad)" />
+  <rect x="8.5" y="14" width="3" height="8" rx="1.5" fill="#fff" fill-opacity="0.9" />
+  <rect x="13.5" y="10" width="3" height="16" rx="1.5" fill="#fff" />
+  <rect x="18.5" y="12.5" width="3" height="11" rx="1.5" fill="#fff" fill-opacity="0.95" />
+  <rect x="23.5" y="8" width="3" height="20" rx="1.5" fill="#A5F3FC" />
+  <defs>
+    <linearGradient id="pvGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4F46E5" />
+      <stop offset="1" stop-color="#7C3AED" />
+    </linearGradient>
+  </defs>
+</svg>
