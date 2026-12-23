@@ -1,0 +1,53 @@
+"""Modular AI provider layer for PodVision AI (Member 3)."""
+
+from app.ai_models.base import (
+    AIProviderError,
+    ChapterItem,
+    ContentGenerationResult,
+    DiarizationProvider,
+    DiarizationResult,
+    DiarizationTurn,
+    LLMProvider,
+    ProviderNotConfiguredError,
+    ProviderRequestError,
+    QuizItem,
+    QuoteItem,
+    SentimentEstimate,
+    SentimentSegment,
+    SummaryBundle,
+    TopicItem,
+    TranscriptSegment,
+    TranscriptionProvider,
+    TranscriptionResult,
+)
+from app.ai_models.factory import (
+    build_diarization_provider,
+    build_llm_provider,
+    build_transcription_provider,
+    get_ai_configuration_status,
+)
+
+__all__ = [
+    "AIProviderError",
+    "ChapterItem",
+    "ContentGenerationResult",
+    "DiarizationProvider",
+    "DiarizationResult",
+    "DiarizationTurn",
+    "LLMProvider",
+    "ProviderNotConfiguredError",
+    "ProviderRequestError",
+    "QuizItem",
+    "QuoteItem",
+    "SentimentEstimate",
+    "SentimentSegment",
+    "SummaryBundle",
+    "TopicItem",
+    "TranscriptSegment",
+    "TranscriptionProvider",
+    "TranscriptionResult",
+    "build_diarization_provider",
+    "build_llm_provider",
+    "build_transcription_provider",
+    "get_ai_configuration_status",
+]
