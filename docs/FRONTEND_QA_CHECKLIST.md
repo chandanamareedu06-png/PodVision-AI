@@ -15,16 +15,14 @@ Use this checklist to verify frontend-backend integration against `spec.md` Sect
 
 ---
 
-## 2. Cross-Team Integration Findings (Report to Members 2 & 3)
+## 2. Cross-Team Integration Findings (Resolved in `main` `79a5f92`)
 
-Issues discovered while inspecting `origin/feature/backend-core` (`2cc895e`) and `origin/feature/ai-processing` (`f13d1b5`):
-
-1. **Branches not merged to `main`:** Both `feature/backend-core` and `feature/ai-processing` are separate from `main` and must be merged before end-to-end testing against a unified server.
-2. **Member 3 blueprints not registered yet:** `backend/app/__init__.py` (`create_app()`) on `feature/backend-core` needs `register_member3_blueprints(app)` after merging Member 3.
-3. **CORS `expose_headers` missing `Content-Disposition`:** In `backend/app/__init__.py`, add `"Content-Disposition"` to `expose_headers` so `downloadService.js` can read filenames returned by `GET /api/download/<asset_id>`.
-4. **Requirements & env templates split:** Merge `backend/requirements-member3.txt` into `backend/requirements.txt` and combine `backend/.env.example` with `backend/.env.member3.example`.
-5. **PR #2 deletes `spec.md`:** `origin/feature/ai-processing` (`f13d1b5`) shows `spec.md` removed relative to `origin/main` (`381b39f`). Preserve `spec.md` when resolving PR #2.
-6. **History endpoint overlap:** Member 2 provides `GET /api/podcasts`; Member 3 provides `GET /api/audio/history` (which Member 1's `podcastService.js` calls). Confirm both read from the same `podcasts` collection with matching field shapes (`podcast_id` / `id`).
+1. [x] **All 4 branches merged to `main`:** `feature/frontend-core` (PR #1), `feature/backend-core` (PR #3), `feature/frontend-workspace` (PR #4), and `feature/ai-processing` (PR #2) are all merged.
+2. [x] **Member 3 blueprints registered:** `backend/app/__init__.py` now calls `register_member3_blueprints(app)`.
+3. [x] **CORS `expose_headers` fixed:** `backend/app/__init__.py` now includes `"Content-Disposition"` so `downloadService.js` reads real filenames.
+4. [x] **Core dependencies merged:** `backend/requirements.txt` includes `requests`, `boto3`, `Pillow`, `python-pptx`, and `reportlab` (install optional packages from `backend/requirements-member3.txt` only if using GCS, Cloudinary, or local Whisper/Pyannote).
+5. [x] **`spec.md` preserved:** Confirmed present on `origin/main` after PR #2 merge.
+6. [ ] **Verify history endpoint live:** Confirm `GET /api/audio/history` (used by `podcastService.js`) and `GET /api/podcasts` return consistent records from the same `podcasts` collection.
 
 ---
 

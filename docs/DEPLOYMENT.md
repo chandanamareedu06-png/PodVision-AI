@@ -9,24 +9,14 @@
 
 ## 1. Pre-Deployment Integration Checklist (Backend + Frontend)
 
-Before deploying to production, confirm these items are merged into `main`:
+All code integrations are merged into `main` (`79a5f92`):
 
-1. **Merge Member 2 (`feature/backend-core`) and Member 3 (`feature/ai-processing`) into `main`.**
-   - Avoid deleting `spec.md` when merging PR #2 (`feature/ai-processing`).
-2. **Register Member 3 blueprints** inside `backend/app/__init__.py` (`create_app()`):
-   ```python
-   from app.services.registry import register_member3_blueprints
-
-   register_member3_blueprints(app)
-   ```
-3. **Expose `Content-Disposition` in CORS** inside `backend/app/__init__.py`:
-   ```python
-   expose_headers=["Content-Type", "Authorization", "Content-Disposition"]
-   ```
-   Without this, browser `fetch()` downloads in `downloadService.js` cannot read the real filename returned by `GET /api/download/<asset_id>`.
-4. **Merge `backend/requirements-member3.txt` into `backend/requirements.txt`** so Render installs all required backend + AI/file-generation packages (including `gunicorn`).
-5. **Confirm `backend/.env.example`** combines keys from Member 2's `.env.example` and Member 3's `.env.member3.example`.
-6. **Confirm Member 4 (`feature/frontend-workspace`) is merged into `main`.**
+- [x] Merge Member 1 (`feature/frontend-core`), Member 2 (`feature/backend-core`), Member 3 (`feature/ai-processing`), and Member 4 (`feature/frontend-workspace`) into `main` while preserving `spec.md`.
+- [x] Register Member 3 blueprints in `backend/app/__init__.py` (`register_member3_blueprints(app)`).
+- [x] Expose `"Content-Disposition"` in CORS `expose_headers` in `backend/app/__init__.py` for authenticated browser downloads.
+- [x] Merge core Member 3 runtime packages (`requests`, `boto3`, `Pillow`, `python-pptx`, `reportlab`) into `backend/requirements.txt`.
+- [ ] Copy required AI and storage keys from `backend/.env.member3.example` into your Render environment variables (never commit real `.env` files).
+- [ ] Run backend `pytest tests/` and verify MongoDB Atlas + cloud storage + AI provider credentials before final demo.
 
 ---
 
@@ -83,7 +73,7 @@ Record the exact provider and SDK chosen by the team here before final submissio
 
 ## 4. Backend Deployment — Render
 
-1. Create a new **Web Service** on Render connected to the `PodVision-AI` GitHub repository.
+1. Create a new **Web Service** on Render connected to the `PodVision-AI` GitHub repository (or import [render.yaml](../render.yaml) as a **Render Blueprint** for automatic service configuration).
 2. Set **Root Directory** to `backend`.
 3. Set **Build Command**:
    ```bash
@@ -133,7 +123,7 @@ Record the exact provider and SDK chosen by the team here before final submissio
    VITE_API_BASE_URL=https://<your-render-service>.onrender.com
    ```
    > Never store `MONGO_URI`, `JWT_SECRET_KEY`, storage keys, or private AI API keys in `VITE_*` variables.
-4. For SPA routing (`BrowserRouter`), ensure Vercel rewrites unknown paths to `/index.html` if direct deep-link refreshes (e.g., `/dashboard`, `/podcasts/<id>/transcript`) return 404.
+4. SPA routing (`BrowserRouter`) is pre-configured via [frontend/vercel.json](../frontend/vercel.json) so direct refreshes on deep routes (e.g., `/dashboard`, `/upload`, `/podcasts/<id>/transcript`) rewrite to `/index.html` instead of returning 404.
 5. **Redeploy** Vercel after any change to `VITE_API_BASE_URL`.
 6. Update `FRONTEND_ORIGIN` on Render with the exact production Vercel origin (no trailing slash) and redeploy Render if changed.
 
