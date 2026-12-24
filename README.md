@@ -1,219 +1,362 @@
-# PodVision-AI
+# PodVision AI – Audio to Visual Podcast Creator
 
-🎙️ PodVision AI — Audio-to-Visual Podcast Creator
+PodVision AI is a full-stack web app that turns podcast audio into text and visual content. Upload an episode to get a transcript, summaries and insights, then generate posters, highlight cards, slides, quizzes and reports.
 
-Turn raw podcast audio into transcripts, summaries, insights, visual highlight cards, posters, social captions, presentation decks, quizzes, and PDF reports — all in one workspace.
+## Problem and Solution
 
-📌 Overview
+Podcasts are long, audio-only and hard to skim, search or promote. PodVision AI turns one recording into a searchable transcript, concise summaries and ready-to-share visuals. It is useful for podcasters, students, educators and content teams.
 
-Podcast creators spend hours juggling multiple tools to convert long audio recordings into shareable digital content. PodVision AI streamlines this entire workflow into a single full-stack platform with JWT-secured workspaces, background audio processing, configurable AI providers, cloud asset storage, and one-click downloads.
+## How It Works
 
-Repository: chandanamareedu06-png/PodVision-AI
+1. The user registers or logs in.
+2. The user uploads an audio file, which is validated and saved to storage.
+3. A background job converts the audio, transcribes it and optionally identifies speakers.
+4. The LLM creates summaries, topics, chapters, quotes and sentiment estimates.
+5. The user views the results, generates assets and downloads them.
 
-🏗️ System Architecture
-🔄 Audio-to-Visual Processing Pipeline
-🔐 Authentication & Workflow Sequence
-✨ Key Features
-🔐 Secure Authentication: Registration, login, profile (/me), HS256 JWT tokens, Werkzeug password hashing, and MongoDB TTL-based logout revocation (revoked_tokens).
-📤 Audio Upload & Validation: Supports MP3, WAV, M4A, AAC, OGG, FLAC, and WEBM (up to 100 MB configurable) with magic-byte checks and cloud storage upload.
-🗣️ Speech-to-Text Transcription: Configurable Whisper-compatible STT with timestamps and downloadable .txt, .srt, and .vtt transcripts.
-👥 Optional Speaker Diarization: Integrates pyannote/speaker-diarization-3.1 when HF_TOKEN is configured; gracefully marks diarization unavailable if disabled (no fabricated speaker labels).
-📝 Multi-Tier Summaries: Generates short, medium, and detailed episode summaries plus key takeaways.
-🧠 Topics, Chapters & Quotations: Extracts structured topics, timestamped chapters, and notable quotes with speaker context.
-📊 Sentiment Estimates: Automated tone analysis clearly flagged with is_model_prediction: true and disclaimer.
-🎨 Visual Studio (Pillow): Creates downloadable PNG quote highlight cards and episode cover posters.
-📱 Social Media Kit: Generates platform-specific captions and promotional copy via the configured LLM.
-📽️ Presentation Slides (.pptx): Builds 16:9 PowerPoint slide decks via LLM outline + python-pptx.
-❓ Interactive Quiz: Generates comprehension MCQs stored in MongoDB and downloadable as JSON.
-📄 Episode PDF Report: Generates structured episode reports using ReportLab.
-📦 Export Center: Streams assets directly or returns signed cloud URLs via GET /api/download/<asset_id>.
-🧰 Tech Stack
-Layer	Technologies
-Frontend	React 18, Vite 6, React Router v6, Chart.js (react-chartjs-2), Lucide Icons, Custom CSS Design Tokens
-Backend	Python, Flask 3, Flask-CORS, Gunicorn, PyJWT, Werkzeug, python-dotenv
-Database	MongoDB Atlas (pymongo, dnspython)
-AI Providers	Whisper-compatible STT (openai, groq, openai_compatible, faster_whisper, local_whisper), Pyannote Diarization, Configurable LLM (openai, groq, openrouter, huggingface, openai_compatible)
-Asset Generation	Pillow (PNG cards/posters), python-pptx (.pptx decks), ReportLab (.pdf reports)
-Cloud Storage	S3-compatible (boto3: Cloudflare R2, AWS S3, Backblaze B2, MinIO), Google Cloud Storage, Cloudinary (local storage allowed in dev only)
-Testing	pytest (backend unit & integration suites)
-Hosting	Frontend on Vercel · Backend on Render · DB on MongoDB Atlas
-📁 Repository Structure
-text
+## Features
+
+- User registration and login with JWT authentication
+- Audio upload (MP3, WAV, M4A, AAC, OGG, FLAC, WEBM) with background processing and status tracking
+- Speech-to-text transcripts with timestamps, downloadable as SRT, VTT or TXT
+- Optional speaker diarization with Pyannote
+- Short, medium and detailed summaries with key takeaways
+- Topics, chapters, notable quotes and estimated sentiment
+- Generated highlight cards, posters, social media captions, PowerPoint slides, quizzes and PDF reports
+
+## Tech Stack
+
+| Layer | Technologies |
+|---|---|
+| Frontend | React 18, Vite, React Router, Chart.js, Lucide icons, custom CSS |
+| Backend | Python, Flask, Flask-CORS, PyJWT, Gunicorn |
+| Database | MongoDB Atlas (PyMongo) |
+| Storage | S3, Cloudflare R2, Backblaze B2, MinIO, Google Cloud Storage or Cloudinary |
+| AI | Whisper-compatible speech-to-text, configurable LLM provider |
+| File generation | Pillow, python-pptx, ReportLab |
+
+## System Design
+
+### System Architecture
+
+The frontend talks only to the Flask API. Long audio jobs run in background threads.
+
+```mermaid
+flowchart LR
+    U([User]) --> FE["React + Vite frontend"]
+    FE -->|"REST + JWT"| API["Flask REST API"]
+    API --> DB[("MongoDB Atlas")]
+    API --> OS[("Object storage")]
+    API --> W["Background worker threads"]
+    W --> OS
+    W --> DB
+    W --> STT["Speech-to-text provider"]
+    W --> DIA["Pyannote, optional"]
+    W --> LLM["LLM provider"]
+    API --> LLM
+```
+
+### Use Case Diagram
+
+What a user can do in the system.
+
+```mermaid
+flowchart LR
+    U([User])
+    subgraph PodVision AI
+        A(["Register and log in"])
+        B(["Upload audio"])
+        C(["Process podcast"])
+        D(["View transcript and insights"])
+        E(["Generate visuals and captions"])
+        F(["Generate slides, quiz and report"])
+        G(["Download files"])
+    end
+    U --- A
+    U --- B
+    U --- C
+    U --- D
+    U --- E
+    U --- F
+    U --- G
+```
+
+### Class Diagram
+
+AI and storage providers share common interfaces, so they can be swapped through configuration.
+
+```mermaid
+classDiagram
+    class TranscriptionProvider {
+        <<abstract>>
+        +is_configured()
+        +transcribe()
+    }
+    class DiarizationProvider {
+        <<abstract>>
+        +diarize()
+    }
+    class LLMProvider {
+        <<abstract>>
+        +generate_summaries()
+        +extract_topics()
+        +extract_chapters()
+        +extract_quotes()
+        +estimate_sentiment()
+        +generate_quiz()
+    }
+    class StorageService {
+        <<abstract>>
+        +upload_bytes()
+        +download_bytes()
+    }
+    TranscriptionProvider <|-- OpenAICompatibleWhisperProvider
+    TranscriptionProvider <|-- FasterWhisperLocalProvider
+    TranscriptionProvider <|-- LocalOpenAIWhisperProvider
+    DiarizationProvider <|-- PyannoteDiarizationProvider
+    LLMProvider <|-- OpenAICompatibleLLMProvider
+    LLMProvider <|-- HuggingFaceLLMProvider
+    LLMProvider <|-- UnconfiguredLLMProvider
+    StorageService <|-- S3CompatibleStorageService
+    StorageService <|-- GCSStorageService
+    StorageService <|-- CloudinaryStorageService
+    StorageService <|-- LocalDevStorageService
+```
+
+### Sequence Diagram
+
+Upload and processing flow.
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant FE as Frontend
+    participant API as Flask API
+    participant S as Storage
+    participant W as Worker
+    participant AI as AI providers
+    participant DB as MongoDB
+
+    User->>FE: Select audio file
+    FE->>API: POST /api/audio/upload
+    API->>S: Save audio
+    API->>DB: Create podcast record
+    API-->>FE: 201 Created
+    FE->>API: POST /api/audio/process
+    API->>W: Queue job
+    API-->>FE: 202 with job_id
+    W->>S: Download audio
+    W->>AI: Transcribe and analyze
+    W->>DB: Save transcript and insights
+    loop Until completed or failed
+        FE->>API: GET /api/audio/status
+        API->>DB: Read status
+        API-->>FE: Stage and progress
+    end
+```
+
+### Activity Diagram
+
+The processing pipeline. A fatal error marks the job as failed. A failed insight step only adds a warning.
+
+```mermaid
+flowchart TD
+    A([Start]) --> B["Download audio"]
+    B --> C["Analyze and convert audio"]
+    C --> D["Transcribe"]
+    D --> E{"Diarization requested?"}
+    E -->|Yes| F["Identify speakers if available"]
+    E -->|No| G["Save transcript"]
+    F --> G
+    G --> H{"Insights enabled and LLM configured?"}
+    H -->|Yes| I["Generate summaries, topics, chapters, quotes, sentiment"]
+    H -->|No| J([Completed])
+    I --> J
+```
+
+### State Diagram
+
+Lifecycle of a podcast.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Uploaded
+    Uploaded --> Queued: process requested
+    Queued --> Processing: worker starts
+    Processing --> Completed: success
+    Processing --> Failed: error
+    Failed --> Queued: retry
+    Completed --> [*]
+```
+
+### Database ER Diagram
+
+Logical relationships between MongoDB collections. A `revoked_tokens` collection also supports logout.
+
+```mermaid
+erDiagram
+    USERS ||--o{ PODCASTS : owns
+    PODCASTS ||--o| TRANSCRIPTS : has
+    PODCASTS ||--o{ SPEAKERS : has
+    PODCASTS ||--o| SUMMARIES : has
+    PODCASTS ||--o| TOPICS : has
+    PODCASTS ||--o| CHAPTERS : has
+    PODCASTS ||--o| QUOTATIONS : has
+    PODCASTS ||--o| SENTIMENTS : has
+    PODCASTS ||--o{ GENERATED_ASSETS : produces
+    PODCASTS ||--o{ QUIZZES : has
+```
+
+### Deployment Diagram
+
+The intended production setup.
+
+```mermaid
+flowchart TB
+    B["User browser"] -->|HTTPS| V["Vercel: React frontend"]
+    B -->|"HTTPS API calls"| R["Render: Flask + Gunicorn"]
+    R --> M[("MongoDB Atlas")]
+    R --> O[("Cloud object storage")]
+    R --> AI["External AI APIs"]
+```
+
+## Project Structure
+
+```text
 PodVision-AI/
 ├── backend/
 │   ├── app/
-│   │   ├── ai_models/         # STT, diarization, LLM base & factory providers
-│   │   ├── config/            # Environment settings (dev / prod / testing)
-│   │   ├── database/          # MongoDB Atlas client & index initialization
-│   │   ├── models/            # User & podcast models
-│   │   ├── routes/            # Blueprints: auth, health, podcasts, audio, content, generation, downloads
-│   │   ├── services/          # Pipeline, job worker, cloud storage, registry, adapters
-│   │   └── utils/             # Audio validation, JWT auth, Pillow/PPTX/PDF generators
-│   ├── tests/                 # 9 pytest test modules
-│   ├── .env.example           # Core backend env template
-│   ├── .env.member3.example   # AI & cloud storage env template
-│   ├── requirements.txt       # Backend dependencies
-│   ├── pytest.ini
-│   └── run.py                 # Entry point (`gunicorn run:app`)
+│   │   ├── ai_models/   # Transcription, diarization, LLM
+│   │   ├── config/      # Settings
+│   │   ├── database/    # MongoDB connection
+│   │   ├── models/      # User and podcast models
+│   │   ├── routes/      # REST API blueprints
+│   │   ├── services/    # Pipeline, jobs, storage, generation
+│   │   └── utils/
+│   ├── tests/
+│   └── run.py
 ├── frontend/
-│   ├── public/                # Static assets & favicon
-│   ├── src/
-│   │   ├── components/        # Reusable UI components & route guards
-│   │   ├── hooks/             # AuthContext, ToastContext, usePodcasts
-│   │   ├── layouts/           # PublicLayout, AuthLayout, AppLayout
-│   │   ├── pages/             # Landing, Login, Register, Dashboard, Upload, Processing,
-│   │   │                      # Transcript, Summary, Insights, VisualStudio, SocialMedia,
-│   │   │                      # Presentation, Quiz, ExportCenter, Settings
-│   │   ├── services/          # Axios/fetch API client & domain services
-│   │   └── styles/            # Design tokens, layouts, components, pages, workspace CSS
-│   ├── .env.example           # Frontend env template (`VITE_API_BASE_URL`)
-│   ├── package.json
-│   └── vite.config.js
-├── docs/
-│   ├── API_CONTRACT.md        # Request/response envelopes & error codes
-│   ├── DEPLOYMENT.md          # Render + Vercel + Atlas + Storage guide
-│   ├── FRONTEND_QA_CHECKLIST.md
-│   └── MEMBER3_SETUP.md       # AI providers & background worker guide
-├── spec.md                    # Project specification
-└── README.md
-🌐 API Endpoints Overview
+│   └── src/             # components, hooks, layouts, pages, services, styles
+├── docs/                # API contract, deployment, QA checklist
+└── spec.md              # Project specification
+```
 
-All protected routes require Authorization: Bearer <access_token>.
+## Getting Started
 
-Group	Method	Endpoint	Description
-Health	GET	/api/health	Server & MongoDB Atlas ping status
-Auth	POST	/api/auth/register	Create user account
-Auth	POST	/api/auth/login	Authenticate & return HS256 JWT
-Auth	POST	/api/auth/logout	Revoke active JWT in MongoDB
-Auth	GET	/api/auth/me	Fetch current authenticated user
-Podcasts	GET / POST	/api/podcasts	List or create podcast records
-Podcasts	GET / PUT / DELETE	/api/podcasts/<podcast_id>	Read, update, or delete a podcast
-Audio	POST	/api/audio/upload	Validate & upload audio to storage
-Audio	POST	/api/audio/process	Queue async AI processing job (202)
-Audio	GET	/api/audio/status/<podcast_id>	Poll stage, progress, errors & warnings
-Audio	GET	/api/audio/history	Paginated podcast processing history
-Audio	GET	/api/audio/providers	Configured STT/LLM/storage status (no secrets)
-Content	GET	/api/transcript/<podcast_id>	Transcript JSON or ?format=srt|vtt|txt
-Content	GET	/api/summary/<podcast_id>	Short, medium, detailed summaries
-Content	GET	/api/insights/<podcast_id>	Combined topics, chapters, quotes, sentiment
-Content	GET	/api/chapters/<podcast_id>	Timestamped chapters
-Content	GET	/api/quotes/<podcast_id>	Notable extracted quotes
-Content	GET	/api/sentiment/<podcast_id>	Sentiment prediction with disclaimer
-Generate	POST	/api/generate/highlights	Generate PNG highlight cards
-Generate	POST	/api/generate/poster	Generate PNG episode cover poster
-Generate	POST	/api/generate/captions	Generate social media captions
-Generate	POST	/api/generate/slides	Generate 16:9 .pptx slide deck
-Generate	POST	/api/generate/quiz	Generate comprehension quiz
-Generate	POST	/api/generate/report	Generate downloadable PDF report
-Download	GET	/api/download/<asset_id>	Stream file or return signed URL (?mode=url)
+### Prerequisites
 
-Full envelopes and error codes are documented in docs/API_CONTRACT.md.
+- Python 3 and pip
+- Node.js (18, 20 or 22+) and npm
+- A MongoDB Atlas cluster
+- API keys for a speech-to-text provider and an LLM provider
+- FFmpeg (optional, used for audio analysis)
 
-🚀 Local Setup
-Prerequisites
-Python 3.10+
-Node.js 18+ & npm
-MongoDB Atlas URI (or local MongoDB instance)
-API keys for your chosen STT & LLM providers (e.g., Groq or OpenAI)
-1. Clone the Repository
-bash
+### 1. Clone the repository
+
+```bash
 git clone https://github.com/chandanamareedu06-png/PodVision-AI.git
 cd PodVision-AI
-2. Backend Setup (Flask)
-bash
+```
+
+### 2. Run the backend
+
+```bash
 cd backend
-python -m venv .venv
-# Windows PowerShell
-.\.venv\Scripts\activate
-# macOS / Linux
-source .venv/bin/activate
+python -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env
+cp .env.example .env            # Windows: copy .env.example .env
+python run.py
+```
 
-Add the required values to backend/.env (see backend/.env.example and backend/.env.member3.example):
+The API runs at `http://localhost:5000`.
 
-env
+### 3. Run the frontend
+
+In a second terminal:
+
+```bash
+cd frontend
+cp .env.example .env            # Windows: copy .env.example .env
+npm install
+npm run dev
+```
+
+The app runs at `http://localhost:5173`.
+
+## Environment Variables
+
+Add these to `backend/.env`. The AI and storage keys are listed in `backend/.env.member3.example`.
+
+```env
+# Core
 FLASK_ENV=development
-SECRET_KEY=your_strong_secret_key
-JWT_SECRET_KEY=your_strong_jwt_secret
-MONGO_URI=mongodb+srv://<username>:<password>@<cluster>/<database>
+SECRET_KEY=your_secret
+JWT_SECRET_KEY=your_jwt_secret
+MONGO_URI=your_mongodb_connection_string
 DATABASE_NAME=podvision_ai
 FRONTEND_ORIGIN=http://localhost:5173
-PORT=5000
-# Development storage (use r2 / s3 / b2 / minio / gcs / cloudinary in production)
+
+# Storage (local is for development only)
 STORAGE_PROVIDER=local
-# Example: Groq Whisper STT + LLM
+
+# Speech-to-text (example: Groq)
 STT_PROVIDER=groq
-STT_API_KEY=your_groq_api_key
+STT_API_KEY=your_key
 STT_MODEL=whisper-large-v3
+
+# LLM
 LLM_PROVIDER=groq
-LLM_API_KEY=your_groq_api_key
-LLM_MODEL=openai/gpt-oss-20b
+LLM_API_KEY=your_key
+LLM_MODEL=your_model_name
+```
 
-Run the backend server:
+`frontend/.env`:
 
-bash
-python run.py
-
-Backend runs at http://localhost:5000 (GET /api/health to verify DB connectivity).
-
-3. Frontend Setup (React + Vite)
-
-Open a second terminal:
-
-bash
-cd frontend
-npm install
-cp .env.example .env
-npm run dev
-
-Confirm frontend/.env contains:
-
-env
+```env
 VITE_API_BASE_URL=http://localhost:5000
+```
 
-Frontend runs at http://localhost:5173.
+Never commit `.env` files or put secrets in the frontend.
 
-🧪 Running Tests
-bash
+## API Overview
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/api/auth/register`, `/api/auth/login`, `/api/auth/logout` | Authentication |
+| GET | `/api/auth/me` | Current user |
+| POST | `/api/audio/upload`, `/api/audio/process` | Upload and process audio |
+| GET | `/api/audio/status/<podcast_id>` | Processing status |
+| GET | `/api/audio/history` | Podcast history |
+| GET | `/api/transcript/<podcast_id>`, `/api/summary/<podcast_id>`, `/api/insights/<podcast_id>` | Results |
+| POST | `/api/generate/{highlights,poster,captions,slides,quiz,report}` | Generate assets |
+| GET | `/api/download/<asset_id>` | Download an asset |
+| GET | `/api/health` | Health check |
+
+See [`docs/API_CONTRACT.md`](docs/API_CONTRACT.md) for details.
+
+## Testing
+
+```bash
 cd backend
-pytest tests/
+pytest
+```
 
-Test coverage includes auth, health, MongoDB unit tests, podcast CRUD, audio utils, AI provider factories, storage & pipeline services, file generation (PNG/PPTX/PDF), and route tests.
+## Deployment
 
-☁️ Deployment Summary
-Database: Create a MongoDB Atlas cluster and database named podvision_ai (indexes initialize automatically).
-Cloud Storage: Configure Cloudflare R2, AWS S3, Backblaze B2, MinIO, GCS, or Cloudinary (STORAGE_PROVIDER=local is blocked in production).
-Backend (Render):
-Root directory: backend
-Build command: pip install -r requirements.txt
-Start command: gunicorn run:app
-Set FLASK_ENV=production, secrets, MONGO_URI, FRONTEND_ORIGIN, STT_*, LLM_*, and STORAGE_* variables.
-Frontend (Vercel):
-Root directory: frontend
-Framework preset: Vite
-Set VITE_API_BASE_URL to your Render backend URL.
+The intended setup is Vercel (frontend), Render (backend) and MongoDB Atlas, with cloud object storage for files. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
-See docs/DEPLOYMENT.md for the complete pre-deployment checklist.
+## Limitations and Future Scope
 
-🗄️ MongoDB Collections
+- Background jobs run inside the web process, so a server restart can interrupt them. A queue such as Celery or RQ would fix this.
+- AI output depends on the chosen provider and audio quality, so review it before publishing.
+- Possible additions: multilingual translation, video clip generation and team workspaces.
 
-users · revoked_tokens (TTL index) · podcasts · transcripts · speakers · summaries · topics · chapters · quotations · sentiments · generated_assets · quizzes
+## Team
 
-👥 Team Structure
-Role	Responsibility
-Member 1	Public Landing, Auth UI (/login, /register), Dashboard
-Member 2	Core Flask Backend, JWT Auth, MongoDB Atlas, Podcast CRUD
-Member 3	Audio Validation, Whisper STT, Diarization, LLM Pipeline, Cloud Storage & File Generation
-Member 4	Frontend Workspace Pages, API Integration, Export Center & Deployment Coordination
-📚 Documentation
-docs/API_CONTRACT.md — API endpoints, payloads, and error codes
-docs/MEMBER3_SETUP.md — AI provider configuration & background worker notes
-docs/DEPLOYMENT.md — Production deployment checklist (Render + Vercel + Atlas)
-docs/FRONTEND_QA_CHECKLIST.md — Frontend QA verification checklist
-spec.md — Full project specification
-🛡️ Security Notes
-Never commit .env files, API keys, MongoDB URIs, cloud storage keys, or generated user uploads.
-Production enforces strong SECRET_KEY and JWT_SECRET_KEY values and rejects STORAGE_PROVIDER=local.
-Expose Content-Disposition in CORS headers so browser downloads preserve real filenames.
+Built by a four-member team:
 
+1. Frontend core and authentication
+2. Backend core and database
+3. Audio processing, AI content and exports
+4. Frontend workspace, integration and deployment
