@@ -1,0 +1,49 @@
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+ENV/
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# Uploaded audio & generated assets (never commit media artifacts)
+uploads/
+generated/
+tmp/
+*.mp3
+*.wav
+*.m4a
+*.flac
+*.ogg
+*.pptx
+*.pdf
+
+# Frontend / Node
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# IDEs
+.vscode/
+.idea/
