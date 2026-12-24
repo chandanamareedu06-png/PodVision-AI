@@ -359,7 +359,13 @@ class CloudinaryStorageService(StorageService):
 
         resource_type = self._resource_type(content_type)
         timestamp = int(time.time())
-        public_id = object_key.replace("\\", "/")
+        normalized_key = object_key.replace("\\", "/")
+        # Cloudinary strips extensions on image/video public_ids; raw assets keep them.
+        public_id = (
+            normalized_key
+            if resource_type == "raw"
+            else normalized_key.rsplit(".", 1)[0]
+        )
         params_to_sign = {"public_id": public_id, "timestamp": timestamp}
         signature = self._sign(params_to_sign)
 
@@ -411,8 +417,45 @@ class CloudinaryStorageService(StorageService):
             raise StorageOperationError(f"Cloudinary download failed: {exc}") from exc
 
     def delete_object(self, object_key: str) -> None:
-        # Deletion in Cloudinary requires resource_type + public_id; skip safely if URL-only.
-        return None
+        self._validate()
+        import re
+        import requests
+
+        if not object_key:
+            return
+
+        public_id = object_key
+        resource_type = "video"
+        if object_key.startswith("http"):
+            # Extract resource_type and public_id from Cloudinary delivery URL if possible.
+            match = re.search(r"/(image|video|raw)/upload/(?:v\d+/)?(.+)$", object_key.split("?", 1)[0])
+            if not match:
+                return
+            resource_type = match.group(1)
+            raw_public_id = match.group(2)
+            # Raw assets keep their file extension in Cloudinary public_id; video/image strip it.
+            public_id = (
+                raw_public_id
+                if resource_type == "raw"
+                else re.sub(r"\.[A-Za-z0-9]+$", "", raw_public_id)
+            )
+
+        timestamp = int(time.time())
+        signature = self._sign({"public_id": public_id, "timestamp": timestamp})
+        endpoint = f"https://api.cloudinary.com/v1_1/{self.cloud_name}/{resource_type}/destroy"
+        try:
+            requests.post(
+                endpoint,
+                data={
+                    "public_id": public_id,
+                    "api_key": self.api_key,
+                    "timestamp": str(timestamp),
+                    "signature": signature,
+                },
+                timeout=30,
+            )
+        except Exception as exc:
+            raise StorageOperationError(f"Cloudinary delete failed: {exc}") from exc
 
     def object_exists(self, object_key: str) -> bool:
         self._validate()

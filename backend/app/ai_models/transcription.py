@@ -90,6 +90,16 @@ class OpenAICompatibleWhisperProvider(TranscriptionProvider):
         if not os.path.isfile(audio_path):
             raise ProviderRequestError(f"Audio file not found for transcription: {audio_path}")
 
+        # OpenAI and Groq Whisper APIs enforce a 25 MB maximum upload size per request.
+        max_whisper_http_bytes = 25 * 1024 * 1024
+        if self.name in {"openai", "groq"} and os.path.getsize(audio_path) > max_whisper_http_bytes:
+            size_mb = os.path.getsize(audio_path) / (1024 * 1024)
+            raise ProviderRequestError(
+                f"Audio file is {size_mb:.1f} MB, which exceeds the 25 MB limit for "
+                f"the {self.name} Whisper API. Compress or split the audio below 25 MB.",
+                error_code="AUDIO_TOO_LARGE_FOR_STT",
+            )
+
         try:
             import requests
         except ImportError as exc:

@@ -371,10 +371,23 @@ def test_ensure_member3_indexes_continues_after_conflict() -> None:
 
     from app.services.repository import ensure_member3_indexes
 
-    ensure_member3_indexes(_DB())
+    ensure_member3_indexes(_DB(), force=True)
     assert "transcripts" in calls
     assert "generated_assets" in calls
     assert "quizzes" in calls
+
+    # Calling again on the same PyMongo-like DB handle should be a no-op
+    class _FakeMongoHandle(_DB):
+        name = "podvision_ai"
+        client = type("FakeClient", (), {"address": ("localhost", 27017)})()
+
+    db_once = _FakeMongoHandle()
+    calls.clear()
+    ensure_member3_indexes(db_once, force=True)
+    first_count = len(calls)
+    assert first_count > 0
+    ensure_member3_indexes(db_once)
+    assert len(calls) == first_count
 
 
 def test_pipeline_marks_failed_when_audio_missing_in_storage(fake_db: Any) -> None:
