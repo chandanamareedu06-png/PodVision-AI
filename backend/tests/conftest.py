@@ -1,15 +1,19 @@
-"""Pytest fixtures and in-memory collection double for route unit tests.
+"""Pytest fixtures and in-memory collection doubles for unit tests.
 
-NOTE: Production code NEVER uses fake databases or mock auth. This test double lives
-strictly inside `tests/` to exercise Flask routes, validation, Werkzeug hashing, JWT
-lifecycle, and ownership enforcement when MongoDB Atlas credentials are not set.
-Live MongoDB Atlas tests are marked with `@pytest.mark.integration`.
+NOTE: Production code NEVER uses fake databases or mock auth. These test doubles
+live strictly inside `tests/` to exercise Flask routes, validation, Werkzeug hashing,
+JWT lifecycle, ownership enforcement, and Member 3 AI/audio pipelines when MongoDB
+Atlas credentials are not set. Live MongoDB Atlas tests are marked with
+`@pytest.mark.integration`.
 """
 
 from __future__ import annotations
 
 import copy
+import io
+import struct
 import sys
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -96,6 +100,9 @@ class InMemoryCollection:
         self.docs: list[dict[str, Any]] = []
         self.unique_fields = unique_fields
 
+    def create_index(self, *args: Any, **kwargs: Any) -> str:
+        return "in_memory_index"
+
     def insert_one(self, document: dict[str, Any]) -> _InsertOneResult:
         doc = copy.deepcopy(document)
         for field in self.unique_fields:
@@ -123,13 +130,27 @@ class InMemoryCollection:
     def count_documents(self, query: dict[str, Any]) -> int:
         return sum(1 for doc in self.docs if _matches(doc, query))
 
-    def update_one(self, query: dict[str, Any], update: dict[str, Any]) -> _UpdateResult:
+    def update_one(
+        self,
+        query: dict[str, Any],
+        update: dict[str, Any],
+        upsert: bool = False,
+    ) -> _UpdateResult:
         for doc in self.docs:
             if _matches(doc, query):
                 if "$set" in update:
                     for key, value in update["$set"].items():
                         doc[key] = copy.deepcopy(value)
                 return _UpdateResult(matched_count=1, modified_count=1)
+        if upsert:
+            new_doc = copy.deepcopy(query)
+            new_doc.setdefault("_id", ObjectId())
+            if "$setOnInsert" in update:
+                new_doc.update(copy.deepcopy(update["$setOnInsert"]))
+            if "$set" in update:
+                new_doc.update(copy.deepcopy(update["$set"]))
+            self.docs.append(new_doc)
+            return _UpdateResult(matched_count=0, modified_count=0)
         return _UpdateResult(matched_count=0, modified_count=0)
 
     def delete_one(self, query: dict[str, Any]) -> _DeleteResult:
@@ -138,6 +159,54 @@ class InMemoryCollection:
                 self.docs.pop(index)
                 return _DeleteResult(deleted_count=1)
         return _DeleteResult(deleted_count=0)
+
+    def delete_many(self, query: dict[str, Any]) -> _DeleteResult:
+        before = len(self.docs)
+        self.docs = [doc for doc in self.docs if not _matches(doc, query)]
+        return _DeleteResult(deleted_count=before - len(self.docs))
+
+
+# ── Member 3 test helpers (compatible with InMemoryCollection) ────────────────
+
+FakeCursor = _InMemoryCursor
+FakeCollection = InMemoryCollection
+
+
+class FakeMongoDB:
+    """Attribute-accessible collection bundle for Member 3 service/pipeline tests."""
+
+    def __init__(self) -> None:
+        self.podcasts = InMemoryCollection()
+        self.transcripts = InMemoryCollection()
+        self.speakers = InMemoryCollection()
+        self.summaries = InMemoryCollection()
+        self.topics = InMemoryCollection()
+        self.chapters = InMemoryCollection()
+        self.quotations = InMemoryCollection()
+        self.sentiments = InMemoryCollection()
+        self.generated_assets = InMemoryCollection()
+        self.quizzes = InMemoryCollection()
+
+
+@pytest.fixture()
+def fake_db() -> FakeMongoDB:
+    """Return isolated in-memory MongoDB-compatible collections for Member 3 tests."""
+    return FakeMongoDB()
+
+
+def make_wav_bytes(duration_seconds: float = 0.25, sample_rate: int = 16000) -> bytes:
+    """Create a minimal valid PCM WAV byte stream for tests."""
+    buf = io.BytesIO()
+    n_frames = max(1, int(duration_seconds * sample_rate))
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(struct.pack("<" + "h" * n_frames, *([0] * n_frames)))
+    return buf.getvalue()
+
+
+# ── Member 2 fixtures ─────────────────────────────────────────────────────────
 
 
 @pytest.fixture()

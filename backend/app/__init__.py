@@ -38,7 +38,7 @@ def _configure_cors(app: Flask) -> None:
         resources={r"/api/*": {"origins": allowed_origins}},
         methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "Authorization"],
-        expose_headers=["Content-Type", "Authorization"],
+        expose_headers=["Content-Type", "Authorization", "Content-Disposition"],
         supports_credentials=False,
     )
 
@@ -59,10 +59,14 @@ def create_app(config_name: str | None = None, init_db: bool = True) -> Flask:
     register_error_handlers(app)
 
     # Register Member 2 core blueprints.
-    # Member 3 will register audio, content, generation, and downloads blueprints here.
     app.register_blueprint(health_bp)
     app.register_blueprint(auth_bp)
     app.register_blueprint(podcasts_bp)
+
+    # Register Member 3 audio, content, generation, and downloads blueprints.
+    from app.services.registry import register_member3_blueprints
+
+    register_member3_blueprints(app)
 
     if init_db:
         init_mongodb(app)

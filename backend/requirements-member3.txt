@@ -1,0 +1,26 @@
+# Member 3 — Audio Processing, AI Providers, Cloud Storage & File Generation
+# Merge these entries into backend/requirements.txt (owned by Member 2).
+
+# HTTP clients for Whisper-compatible STT, LLM APIs, and Cloudinary REST uploads
+requests>=2.32.0
+
+# Cloud object storage (pick the SDK matching STORAGE_PROVIDER)
+boto3>=1.35.0
+# google-cloud-storage>=2.18.0   # Uncomment only if STORAGE_PROVIDER=gcs
+
+# Audio analysis (optional: ffprobe/ffmpeg CLI is also supported automatically)
+# librosa>=0.10.2
+# soundfile>=0.12.1
+
+# Visual & document asset generation
+Pillow>=10.4.0
+python-pptx>=1.0.2
+reportlab>=4.2.5
+
+# Optional local AI packages (heavy — usually use API providers on Render)
+# faster-whisper>=1.0.3          # Uncomment only if STT_PROVIDER=faster_whisper
+# openai-whisper>=20240930       # Uncomment only if STT_PROVIDER=local_whisper
+# pyannote.audio>=3.3.2          # Uncomment only if DIARIZATION_PROVIDER=pyannote
+
+# Testing
+pytest>=8.3.0
