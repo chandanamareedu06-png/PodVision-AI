@@ -15,3 +15,35 @@ export {
   registerUser,
 } from './authService.js';
 export { fetchPodcastHistory } from './podcastService.js';
+export {
+  SUPPORTED_AUDIO_EXTENSIONS,
+  SUPPORTED_AUDIO_MIME_TYPES,
+  fetchAudioStatus,
+  fetchProviderStatus,
+  normalizeAudioJob,
+  startAudioProcessing,
+  uploadAudio,
+  validateAudioFile,
+} from './audioService.js';
+export {
+  downloadTranscriptExport,
+  fetchChapters,
+  fetchInsights,
+  fetchQuotes,
+  fetchSentiment,
+  fetchSummary,
+  fetchTranscript,
+} from './contentService.js';
+export {
+  generateCaptions,
+  generateHighlights,
+  generatePoster,
+  generateQuiz,
+  generateReport,
+  generateSlides,
+} from './generationService.js';
+export {
+  downloadAsset,
+  fetchAssetBlob,
+  triggerBlobDownload,
+} from './downloadService.js';
