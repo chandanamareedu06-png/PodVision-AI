@@ -31,8 +31,24 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def ensure_member3_indexes(db: Any) -> None:
-    """Idempotently create Member 3 indexes without conflicting with Member 2 indexes."""
+_initialized_db_keys: set[tuple[Any, ...]] = set()
+
+
+def _db_cache_key(db: Any) -> tuple[Any, ...] | None:
+    """Build a collision-free cache key for real PyMongo Database handles."""
+    client = getattr(db, "client", None)
+    name = getattr(db, "name", None)
+    if client is not None and name is not None:
+        return (id(client), str(name), getattr(client, "address", None))
+    return None
+
+
+def ensure_member3_indexes(db: Any, *, force: bool = False) -> None:
+    """Idempotently create Member 3 indexes once per DB handle without conflicting with Member 2."""
+    cache_key = _db_cache_key(db)
+    if not force and cache_key is not None and cache_key in _initialized_db_keys:
+        return
+
     specs = (
         ("podcasts", [("user_id", 1), ("created_at", -1)], {"name": "idx_podcasts_user_created_at"}),
         ("podcasts", [("status", 1)], {"name": "idx_podcasts_status"}),
@@ -53,6 +69,8 @@ def ensure_member3_indexes(db: Any) -> None:
         except Exception:
             # Never fail request handling if an index already exists or permissions are restricted.
             pass
+    if cache_key is not None:
+        _initialized_db_keys.add(cache_key)
 
 
 def _assert_no_binary_payload(value: Any, path: str = "document") -> None:

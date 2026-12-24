@@ -144,7 +144,7 @@ def load_member3_config(config: Mapping[str, Any] | None = None) -> Member3Confi
     else:
         exts = ("mp3", "wav", "m4a", "aac", "ogg", "flac", "webm")
 
-    flask_env = _get_str(src, "FLASK_ENV", _get_str(src, "APP_ENV", "production")).lower()
+    flask_env = _get_str(src, "FLASK_ENV", _get_str(src, "APP_ENV", "development")).lower()
     if _get_bool(src, "TESTING", False):
         flask_env = "testing"
 

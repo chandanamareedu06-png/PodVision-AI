@@ -10,7 +10,12 @@ from typing import Any
 
 from bson import ObjectId
 from flask import Blueprint, request
-from pymongo.errors import ConnectionFailure, PyMongoError, ServerSelectionTimeoutError
+from pymongo.errors import (
+    ConfigurationError,
+    ConnectionFailure,
+    PyMongoError,
+    ServerSelectionTimeoutError,
+)
 
 from app.ai_models.base import ProviderNotConfiguredError
 from app.ai_models.factory import build_transcription_provider, get_ai_configuration_status
@@ -42,7 +47,7 @@ def _get_db_or_error() -> tuple[Any | None, Any | None]:
     """Return ``(db, None)`` or ``(None, json_error_response)`` on DB failure."""
     try:
         return get_mongo_db(), None
-    except (ConnectionFailure, ServerSelectionTimeoutError, RuntimeError) as exc:
+    except (ConnectionFailure, ServerSelectionTimeoutError, ConfigurationError, RuntimeError) as exc:
         logger.error("MongoDB unavailable: %s", type(exc).__name__)
         return None, error_response(
             "Database connection is unavailable. Verify MONGO_URI and MongoDB Atlas status.",
@@ -56,6 +61,14 @@ def _get_db_or_error() -> tuple[Any | None, Any | None]:
             "DATABASE_ERROR",
             status_code=500,
         )
+
+
+def _rollback_storage(storage: Any, object_key: str) -> None:
+    """Best-effort deletion of an uploaded object when MongoDB persistence fails."""
+    try:
+        storage.delete_object(object_key)
+    except Exception:
+        logger.warning("Rollback delete failed for object key '%s'.", object_key)
 
 
 @audio_bp.route("/upload", methods=["POST"])
@@ -99,6 +112,11 @@ def upload_audio() -> Any:
         return db_err
 
     audio_bytes = upload.stream.read()
+    if not audio_bytes:
+        return error_response(
+            "Uploaded audio stream was empty.", "EMPTY_AUDIO_FILE", status_code=400
+        )
+
     podcast_id = ObjectId()
     object_key = build_object_key("audio", str(user_id), str(podcast_id), safe_name)
     stored_filename = object_key.rsplit("/", 1)[-1]
@@ -130,7 +148,7 @@ def upload_audio() -> Any:
     except StorageError as exc:
         return error_response(str(exc), exc.error_code, status_code=502)
 
-    title = (request.form.get("title") or "").strip() or os.path.splitext(safe_name)[0]
+    title = ((request.form.get("title") or "").strip() or os.path.splitext(safe_name)[0])[:200]
     ensure_member3_indexes(db)
     repo = PodcastContentRepository(db)
 
@@ -144,13 +162,17 @@ def upload_audio() -> Any:
             audio_storage=stored.to_dict(),
             audio_metadata=metadata_dict,
         )
+    except (ConnectionFailure, ServerSelectionTimeoutError, ConfigurationError) as exc:
+        logger.error("MongoDB unavailable during podcast insert: %s", type(exc).__name__)
+        _rollback_storage(storage, stored.object_key)
+        return error_response(
+            "Database connection is unavailable. Audio upload was rolled back.",
+            "DATABASE_UNAVAILABLE",
+            status_code=503,
+        )
     except PyMongoError as exc:
         logger.error("Failed to persist podcast metadata: %s", type(exc).__name__)
-        # Clean up uploaded cloud object if DB insert fails.
-        try:
-            storage.delete_object(stored.object_key)
-        except Exception:
-            logger.warning("Rollback delete failed for object key '%s'.", stored.object_key)
+        _rollback_storage(storage, stored.object_key)
         return error_response(
             "Failed to save podcast metadata in MongoDB.",
             "DATABASE_ERROR",
@@ -158,10 +180,7 @@ def upload_audio() -> Any:
         )
     except Exception as exc:
         logger.exception("Unexpected error saving podcast metadata")
-        try:
-            storage.delete_object(stored.object_key)
-        except Exception:
-            logger.warning("Rollback delete failed for object key '%s'.", stored.object_key)
+        _rollback_storage(storage, stored.object_key)
         return error_response(
             f"Failed to save podcast metadata: {exc}", "DATABASE_ERROR", status_code=500
         )
@@ -214,6 +233,9 @@ def process_audio() -> Any:
     repo = PodcastContentRepository(db)
     try:
         podcast = repo.get_podcast(podcast_id, user_id=user_id)
+    except (ConnectionFailure, ServerSelectionTimeoutError, ConfigurationError) as exc:
+        logger.error("MongoDB unavailable fetching podcast: %s", type(exc).__name__)
+        return error_response("Database connection is unavailable.", "DATABASE_UNAVAILABLE", 503)
     except PyMongoError as exc:
         logger.error("Failed to fetch podcast for processing: %s", type(exc).__name__)
         return error_response("Failed to retrieve podcast from MongoDB.", "DATABASE_ERROR", 500)
@@ -268,8 +290,17 @@ def process_audio() -> Any:
             stage="queued",
             progress=0,
             job_id=job_id,
-            extra_fields={"error_message": None, "error_code": None, "ai_warnings": []},
+            extra_fields={
+                "error_message": None,
+                "error_code": None,
+                "ai_warnings": [],
+                "started_at": None,
+                "completed_at": None,
+            },
         )
+    except (ConnectionFailure, ServerSelectionTimeoutError, ConfigurationError) as exc:
+        logger.error("MongoDB unavailable queueing job: %s", type(exc).__name__)
+        return error_response("Database connection is unavailable.", "DATABASE_UNAVAILABLE", 503)
     except PyMongoError as exc:
         logger.error("Failed to queue processing status: %s", type(exc).__name__)
         return error_response("Failed to update processing status in MongoDB.", "DATABASE_ERROR", 500)
@@ -324,6 +355,9 @@ def get_audio_status(podcast_id: str) -> Any:
     repo = PodcastContentRepository(db)
     try:
         podcast = repo.get_podcast(oid, user_id=user_id)
+    except (ConnectionFailure, ServerSelectionTimeoutError, ConfigurationError) as exc:
+        logger.error("MongoDB unavailable fetching status: %s", type(exc).__name__)
+        return error_response("Database connection is unavailable.", "DATABASE_UNAVAILABLE", 503)
     except PyMongoError as exc:
         logger.error("Failed to fetch podcast status: %s", type(exc).__name__)
         return error_response("Failed to read podcast status from MongoDB.", "DATABASE_ERROR", 500)
@@ -391,6 +425,9 @@ def get_audio_history() -> Any:
     repo = PodcastContentRepository(db)
     try:
         docs = repo.list_podcasts_for_user(user_id, limit=limit, skip=skip)
+    except (ConnectionFailure, ServerSelectionTimeoutError, ConfigurationError) as exc:
+        logger.error("MongoDB unavailable fetching history: %s", type(exc).__name__)
+        return error_response("Database connection is unavailable.", "DATABASE_UNAVAILABLE", 503)
     except PyMongoError as exc:
         logger.error("Failed to fetch audio history: %s", type(exc).__name__)
         return error_response("Failed to retrieve audio history from MongoDB.", "DATABASE_ERROR", 500)
