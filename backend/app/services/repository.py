@@ -32,23 +32,42 @@ def utc_now() -> datetime:
 
 
 def ensure_member3_indexes(db: Any) -> None:
-    """Idempotently create indexes for Member 3 collections."""
-    try:
-        db.podcasts.create_index([("user_id", 1), ("created_at", -1)])
-        db.podcasts.create_index([("status", 1)])
-        db.transcripts.create_index([("podcast_id", 1)], unique=True)
-        db.speakers.create_index([("podcast_id", 1)])
-        db.summaries.create_index([("podcast_id", 1)], unique=True)
-        db.topics.create_index([("podcast_id", 1)], unique=True)
-        db.chapters.create_index([("podcast_id", 1)], unique=True)
-        db.quotations.create_index([("podcast_id", 1)], unique=True)
-        db.sentiments.create_index([("podcast_id", 1)], unique=True)
-        db.generated_assets.create_index([("podcast_id", 1), ("created_at", -1)])
-        db.generated_assets.create_index([("user_id", 1), ("created_at", -1)])
-        db.quizzes.create_index([("podcast_id", 1), ("created_at", -1)])
-    except Exception:
-        # Never crash request handling if index creation lacks permissions in tests.
-        pass
+    """Idempotently create Member 3 indexes without conflicting with Member 2 indexes."""
+    specs = (
+        ("podcasts", [("user_id", 1), ("created_at", -1)], {"name": "idx_podcasts_user_created_at"}),
+        ("podcasts", [("status", 1)], {"name": "idx_podcasts_status"}),
+        ("transcripts", [("podcast_id", 1)], {"name": "idx_transcripts_podcast_id"}),
+        ("speakers", [("podcast_id", 1)], {"name": "idx_speakers_podcast_id"}),
+        ("summaries", [("podcast_id", 1)], {"name": "idx_summaries_podcast_id"}),
+        ("topics", [("podcast_id", 1)], {"name": "idx_topics_podcast_id"}),
+        ("chapters", [("podcast_id", 1)], {"name": "idx_chapters_podcast_id"}),
+        ("quotations", [("podcast_id", 1)], {"name": "idx_quotations_podcast_id"}),
+        ("sentiments", [("podcast_id", 1)], {"name": "idx_sentiments_podcast_id"}),
+        ("generated_assets", [("podcast_id", 1), ("created_at", -1)], {"name": "idx_generated_assets_podcast_created_at"}),
+        ("generated_assets", [("user_id", 1), ("created_at", -1)], {"name": "idx_generated_assets_user_created_at"}),
+        ("quizzes", [("podcast_id", 1), ("created_at", -1)], {"name": "idx_quizzes_podcast_created_at"}),
+    )
+    for col_name, keys, kwargs in specs:
+        try:
+            getattr(db, col_name).create_index(keys, **kwargs)
+        except Exception:
+            # Never fail request handling if an index already exists or permissions are restricted.
+            pass
+
+
+def _assert_no_binary_payload(value: Any, path: str = "document") -> None:
+    """Ensure large binary audio/image bytes are never stored inside MongoDB documents."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        raise ValueError(
+            f"Refusing to store binary data at '{path}' in MongoDB. "
+            "Upload binary files to cloud object storage and save only their URL/key."
+        )
+    if isinstance(value, dict):
+        for k, v in value.items():
+            _assert_no_binary_payload(v, f"{path}.{k}")
+    elif isinstance(value, (list, tuple)):
+        for idx, item in enumerate(value):
+            _assert_no_binary_payload(item, f"{path}[{idx}]")
 
 
 class PodcastContentRepository:
@@ -68,31 +87,63 @@ class PodcastContentRepository:
         audio_storage: dict[str, Any],
         audio_metadata: dict[str, Any],
         podcast_id: ObjectId | None = None,
+        stored_filename: str | None = None,
     ) -> dict[str, Any]:
         now = utc_now()
+        object_key = str(audio_storage.get("object_key") or "").strip()
+        resolved_stored_name = (
+            (stored_filename or "").strip()
+            or (object_key.rsplit("/", 1)[-1].split("?", 1)[0] if object_key else "")
+            or original_filename
+        )
+        file_extension = str(
+            audio_metadata.get("extension")
+            or (original_filename.rsplit(".", 1)[-1] if "." in original_filename else "")
+        ).lower().lstrip(".")
+        mime_type = str(
+            audio_storage.get("content_type")
+            or audio_metadata.get("mime_type")
+            or "application/octet-stream"
+        )
+        raw_size = audio_storage.get("size_bytes")
+        if raw_size is None:
+            raw_size = audio_metadata.get("size_bytes", 0)
+        file_size_bytes = int(raw_size or 0)
+
         doc: dict[str, Any] = {
             "_id": podcast_id or ObjectId(),
             "user_id": user_id,
             "title": title.strip() or original_filename,
             "original_filename": original_filename,
-            "status": "uploaded",
-            "stage": "uploaded",
-            "progress": 0,
-            "job_id": None,
-            "audio_url": audio_storage.get("url", ""),
+            "stored_filename": resolved_stored_name,
+            "audio_filename": resolved_stored_name,  # compatible with Member 2 serialize_podcast
+            "file_extension": file_extension,
+            "mime_type": mime_type,
+            "file_size_bytes": file_size_bytes,
+            "storage_provider": str(audio_storage.get("provider") or ""),
+            "storage_bucket": str(audio_storage.get("bucket") or ""),
+            "storage_object_key": object_key,
+            "audio_url": str(audio_storage.get("url") or ""),
             "audio_storage": audio_storage,
             "audio_metadata": audio_metadata,
             "duration_seconds": audio_metadata.get("duration_seconds"),
+            "status": "uploaded",
+            "transcription_status": "pending",
+            "stage": "uploaded",
+            "progress": 0,
+            "job_id": None,
             "diarization_status": "not_run",
             "diarization_reason": None,
             "error_message": None,
             "error_code": None,
             "ai_warnings": [],
+            "uploaded_at": now,
             "started_at": None,
             "completed_at": None,
             "created_at": now,
             "updated_at": now,
         }
+        _assert_no_binary_payload(doc, "podcast")
         self.db.podcasts.insert_one(doc)
         return doc
 
@@ -120,6 +171,7 @@ class PodcastContentRepository:
         podcast_id: ObjectId,
         *,
         status: str,
+        transcription_status: str | None = None,
         stage: str | None = None,
         progress: int | None = None,
         job_id: str | None = None,
@@ -129,6 +181,8 @@ class PodcastContentRepository:
     ) -> None:
         now = utc_now()
         updates: dict[str, Any] = {"status": status, "updated_at": now}
+        if transcription_status is not None:
+            updates["transcription_status"] = transcription_status
         if stage is not None:
             updates["stage"] = stage
         if progress is not None:
@@ -136,7 +190,9 @@ class PodcastContentRepository:
         if job_id is not None:
             updates["job_id"] = job_id
         if status == "processing":
-            updates.setdefault("started_at", now)
+            existing = self.db.podcasts.find_one({"_id": podcast_id}, {"started_at": 1})
+            if not existing or not existing.get("started_at"):
+                updates["started_at"] = now
         if status in {"completed", "failed"}:
             updates["completed_at"] = now
         if status != "failed":

@@ -27,9 +27,6 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-from app import create_app  # noqa: E402
-from app.database import mongodb  # noqa: E402
-
 
 class _InsertOneResult:
     def __init__(self, inserted_id: ObjectId) -> None:
@@ -212,6 +209,8 @@ def make_wav_bytes(duration_seconds: float = 0.25, sample_rate: int = 16000) -> 
 @pytest.fixture()
 def app():
     """Create a Flask test app configured for unit tests without connecting to Atlas."""
+    from app import create_app
+
     application = create_app(config_name="testing", init_db=False)
     yield application
 
@@ -225,6 +224,8 @@ def client(app):
 @pytest.fixture()
 def fake_collections(monkeypatch):
     """Patch mongodb.get_collection with isolated in-memory collections per test."""
+    from app.database import mongodb
+
     collections = {
         mongodb.USERS_COLLECTION: InMemoryCollection(unique_fields=("email",)),
         mongodb.PODCASTS_COLLECTION: InMemoryCollection(),
