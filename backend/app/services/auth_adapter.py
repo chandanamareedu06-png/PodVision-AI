@@ -21,9 +21,10 @@ from app.services.responses import error_response
 
 
 def _extract_user_id_from_g() -> str | None:
-    user_id = getattr(g, "user_id", None)
-    if user_id:
-        return str(user_id)
+    for attr in ("user_id", "current_user_id"):
+        val = getattr(g, attr, None)
+        if val:
+            return str(val)
 
     current_user = getattr(g, "current_user", None)
     if isinstance(current_user, dict):
@@ -92,7 +93,7 @@ def _load_member2_decorator() -> Callable[..., Any] | None:
     except ImportError:
         return None
 
-    for name in ("require_auth", "jwt_required", "token_required"):
+    for name in ("auth_required", "require_auth", "jwt_required", "token_required"):
         candidate = getattr(member2_auth, name, None)
         if callable(candidate):
             return candidate

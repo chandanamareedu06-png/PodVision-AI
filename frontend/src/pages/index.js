@@ -1,4 +1,15 @@
 export { Dashboard } from './Dashboard.jsx';
+export { ExportCenter } from './ExportCenter.jsx';
+export { Insights } from './Insights.jsx';
 export { Landing } from './Landing.jsx';
 export { Login } from './Login.jsx';
+export { Presentation } from './Presentation.jsx';
+export { Processing } from './Processing.jsx';
+export { Quiz } from './Quiz.jsx';
 export { Register } from './Register.jsx';
+export { Settings } from './Settings.jsx';
+export { SocialMedia } from './SocialMedia.jsx';
+export { Summary } from './Summary.jsx';
+export { Transcript } from './Transcript.jsx';
+export { Upload } from './Upload.jsx';
+export { VisualStudio } from './VisualStudio.jsx';
