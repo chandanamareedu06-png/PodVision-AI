@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import tempfile
 import uuid
@@ -9,6 +10,7 @@ from typing import Any
 
 from bson import ObjectId
 from flask import Blueprint, request
+from pymongo.errors import ConnectionFailure, PyMongoError, ServerSelectionTimeoutError
 
 from app.ai_models.base import ProviderNotConfiguredError
 from app.ai_models.factory import build_transcription_provider, get_ai_configuration_status
@@ -33,6 +35,27 @@ from app.utils.audio import (
 
 
 audio_bp = Blueprint("audio", __name__, url_prefix="/api/audio")
+logger = logging.getLogger(__name__)
+
+
+def _get_db_or_error() -> tuple[Any | None, Any | None]:
+    """Return ``(db, None)`` or ``(None, json_error_response)`` on DB failure."""
+    try:
+        return get_mongo_db(), None
+    except (ConnectionFailure, ServerSelectionTimeoutError, RuntimeError) as exc:
+        logger.error("MongoDB unavailable: %s", type(exc).__name__)
+        return None, error_response(
+            "Database connection is unavailable. Verify MONGO_URI and MongoDB Atlas status.",
+            "DATABASE_UNAVAILABLE",
+            status_code=503,
+        )
+    except PyMongoError as exc:
+        logger.error("MongoDB error: %s", type(exc).__name__)
+        return None, error_response(
+            "A database error occurred while connecting to MongoDB.",
+            "DATABASE_ERROR",
+            status_code=500,
+        )
 
 
 @audio_bp.route("/upload", methods=["POST"])
@@ -65,16 +88,22 @@ def upload_audio() -> Any:
         status_code = 413 if exc.error_code == "FILE_TOO_LARGE" else 400
         return error_response(str(exc), exc.error_code, status_code=status_code)
 
+    # Confirm both cloud storage and MongoDB are available BEFORE uploading to avoid orphaned files.
     try:
         storage = build_storage_service(cfg)
     except StorageNotConfiguredError as exc:
         return error_response(str(exc), exc.error_code, status_code=503)
 
+    db, db_err = _get_db_or_error()
+    if db_err is not None:
+        return db_err
+
     audio_bytes = upload.stream.read()
     podcast_id = ObjectId()
     object_key = build_object_key("audio", str(user_id), str(podcast_id), safe_name)
+    stored_filename = object_key.rsplit("/", 1)[-1]
 
-    # Extract lightweight metadata via a temporary file that is removed immediately.
+    # Extract lightweight metadata via a short-lived temp file (deleted immediately).
     metadata_dict: dict[str, Any] = {
         "filename": safe_name,
         "extension": ext,
@@ -102,7 +131,6 @@ def upload_audio() -> Any:
         return error_response(str(exc), exc.error_code, status_code=502)
 
     title = (request.form.get("title") or "").strip() or os.path.splitext(safe_name)[0]
-    db = get_mongo_db()
     ensure_member3_indexes(db)
     repo = PodcastContentRepository(db)
 
@@ -112,15 +140,28 @@ def upload_audio() -> Any:
             user_id=user_id,
             title=title,
             original_filename=safe_name,
+            stored_filename=stored_filename,
             audio_storage=stored.to_dict(),
             audio_metadata=metadata_dict,
         )
-    except Exception as exc:
+    except PyMongoError as exc:
+        logger.error("Failed to persist podcast metadata: %s", type(exc).__name__)
         # Clean up uploaded cloud object if DB insert fails.
         try:
-            storage.delete_object(object_key)
+            storage.delete_object(stored.object_key)
         except Exception:
-            pass
+            logger.warning("Rollback delete failed for object key '%s'.", stored.object_key)
+        return error_response(
+            "Failed to save podcast metadata in MongoDB.",
+            "DATABASE_ERROR",
+            status_code=500,
+        )
+    except Exception as exc:
+        logger.exception("Unexpected error saving podcast metadata")
+        try:
+            storage.delete_object(stored.object_key)
+        except Exception:
+            logger.warning("Rollback delete failed for object key '%s'.", stored.object_key)
         return error_response(
             f"Failed to save podcast metadata: {exc}", "DATABASE_ERROR", status_code=500
         )
@@ -131,9 +172,18 @@ def upload_audio() -> Any:
             "podcast_id": doc["_id"],
             "title": doc["title"],
             "original_filename": doc["original_filename"],
+            "stored_filename": doc["stored_filename"],
+            "file_extension": doc["file_extension"],
+            "mime_type": doc["mime_type"],
+            "file_size_bytes": doc["file_size_bytes"],
+            "storage_provider": doc["storage_provider"],
+            "storage_bucket": doc["storage_bucket"],
+            "storage_object_key": doc["storage_object_key"],
             "status": doc["status"],
+            "transcription_status": doc["transcription_status"],
             "audio_url": doc["audio_url"],
             "audio_metadata": doc["audio_metadata"],
+            "uploaded_at": doc["uploaded_at"],
             "created_at": doc["created_at"],
         },
         status_code=201,
@@ -157,9 +207,16 @@ def process_audio() -> Any:
     except ValueError as exc:
         return error_response(str(exc), "VALIDATION_ERROR", status_code=400)
 
-    db = get_mongo_db()
+    db, db_err = _get_db_or_error()
+    if db_err is not None:
+        return db_err
+
     repo = PodcastContentRepository(db)
-    podcast = repo.get_podcast(podcast_id, user_id=user_id)
+    try:
+        podcast = repo.get_podcast(podcast_id, user_id=user_id)
+    except PyMongoError as exc:
+        logger.error("Failed to fetch podcast for processing: %s", type(exc).__name__)
+        return error_response("Failed to retrieve podcast from MongoDB.", "DATABASE_ERROR", 500)
     if podcast is None:
         return error_response("Podcast not found.", "NOT_FOUND", status_code=404)
 
@@ -174,6 +231,16 @@ def process_audio() -> Any:
                 "progress": podcast.get("progress", 0),
             },
             status_code=202,
+        )
+
+    object_key = podcast.get("storage_object_key") or (podcast.get("audio_storage") or {}).get(
+        "object_key"
+    )
+    if not object_key:
+        return error_response(
+            "Podcast record does not reference an uploaded audio file in cloud storage.",
+            "MISSING_AUDIO_REFERENCE",
+            status_code=409,
         )
 
     # Validate cloud storage and STT provider before queuing so missing credentials
@@ -193,14 +260,19 @@ def process_audio() -> Any:
     generate_insights = bool(body.get("generate_insights", True))
 
     job_id = uuid.uuid4().hex
-    repo.update_podcast_status(
-        podcast_id,
-        status="queued",
-        stage="queued",
-        progress=0,
-        job_id=job_id,
-        extra_fields={"error_message": None, "error_code": None, "ai_warnings": []},
-    )
+    try:
+        repo.update_podcast_status(
+            podcast_id,
+            status="queued",
+            transcription_status="pending",
+            stage="queued",
+            progress=0,
+            job_id=job_id,
+            extra_fields={"error_message": None, "error_code": None, "ai_warnings": []},
+        )
+    except PyMongoError as exc:
+        logger.error("Failed to queue processing status: %s", type(exc).__name__)
+        return error_response("Failed to update processing status in MongoDB.", "DATABASE_ERROR", 500)
 
     submit_background_job(
         fn=process_podcast_pipeline,
@@ -245,9 +317,16 @@ def get_audio_status(podcast_id: str) -> Any:
     except ValueError as exc:
         return error_response(str(exc), "INVALID_ID", status_code=400)
 
-    db = get_mongo_db()
+    db, db_err = _get_db_or_error()
+    if db_err is not None:
+        return db_err
+
     repo = PodcastContentRepository(db)
-    podcast = repo.get_podcast(oid, user_id=user_id)
+    try:
+        podcast = repo.get_podcast(oid, user_id=user_id)
+    except PyMongoError as exc:
+        logger.error("Failed to fetch podcast status: %s", type(exc).__name__)
+        return error_response("Failed to read podcast status from MongoDB.", "DATABASE_ERROR", 500)
     if podcast is None:
         return error_response("Podcast not found.", "NOT_FOUND", status_code=404)
 
@@ -269,6 +348,7 @@ def get_audio_status(podcast_id: str) -> Any:
             "job_id": podcast.get("job_id"),
             "title": podcast.get("title"),
             "status": podcast.get("status"),
+            "transcription_status": podcast.get("transcription_status", "pending"),
             "stage": podcast.get("stage"),
             "progress": podcast.get("progress", 0),
             "duration_seconds": podcast.get("duration_seconds"),
@@ -304,21 +384,36 @@ def get_audio_history() -> Any:
             status_code=400,
         )
 
-    db = get_mongo_db()
+    db, db_err = _get_db_or_error()
+    if db_err is not None:
+        return db_err
+
     repo = PodcastContentRepository(db)
-    docs = repo.list_podcasts_for_user(user_id, limit=limit, skip=skip)
+    try:
+        docs = repo.list_podcasts_for_user(user_id, limit=limit, skip=skip)
+    except PyMongoError as exc:
+        logger.error("Failed to fetch audio history: %s", type(exc).__name__)
+        return error_response("Failed to retrieve audio history from MongoDB.", "DATABASE_ERROR", 500)
 
     items = [
         {
             "podcast_id": d["_id"],
             "title": d.get("title"),
             "original_filename": d.get("original_filename"),
+            "stored_filename": d.get("stored_filename") or d.get("audio_filename"),
+            "file_extension": d.get("file_extension") or (d.get("audio_metadata") or {}).get("extension"),
+            "mime_type": d.get("mime_type") or (d.get("audio_storage") or {}).get("content_type"),
+            "file_size_bytes": d.get("file_size_bytes") or (d.get("audio_metadata") or {}).get("size_bytes"),
+            "storage_provider": d.get("storage_provider") or (d.get("audio_storage") or {}).get("provider"),
+            "storage_object_key": d.get("storage_object_key") or (d.get("audio_storage") or {}).get("object_key"),
             "status": d.get("status"),
+            "transcription_status": d.get("transcription_status", "pending"),
             "stage": d.get("stage"),
             "progress": d.get("progress", 0),
             "duration_seconds": d.get("duration_seconds"),
             "audio_url": d.get("audio_url"),
             "error_message": d.get("error_message"),
+            "uploaded_at": d.get("uploaded_at") or d.get("created_at"),
             "created_at": d.get("created_at"),
             "updated_at": d.get("updated_at"),
         }

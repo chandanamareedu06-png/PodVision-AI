@@ -87,6 +87,10 @@ class StorageService(ABC):
     def delete_object(self, object_key: str) -> None:
         """Delete ``object_key`` if it exists."""
 
+    def object_exists(self, object_key: str) -> bool:
+        """Return True if ``object_key`` exists in the storage backend."""
+        raise NotImplementedError
+
     def get_download_url(self, object_key: str, expires_in: int = 3600) -> str | None:
         """Return a temporary signed download URL if supported by the backend."""
         return None
@@ -200,6 +204,21 @@ class S3CompatibleStorageService(StorageService):
                 f"Failed to delete '{object_key}' from {self.provider_name}: {exc}"
             ) from exc
 
+    def object_exists(self, object_key: str) -> bool:
+        client = self._get_client()
+        try:
+            client.head_object(Bucket=self.bucket, Key=object_key)
+            return True
+        except Exception as exc:
+            response = getattr(exc, "response", None) or {}
+            code = str(response.get("Error", {}).get("Code", ""))
+            status = response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if code in {"404", "NoSuchKey", "NotFound"} or status == 404:
+                return False
+            raise StorageOperationError(
+                f"Failed to check existence of '{object_key}' in {self.provider_name}: {exc}"
+            ) from exc
+
     def get_download_url(self, object_key: str, expires_in: int | None = None) -> str | None:
         client = self._get_client()
         ttl = expires_in or self.presign_ttl_seconds
@@ -281,6 +300,15 @@ class GCSStorageService(StorageService):
         except Exception as exc:
             raise StorageOperationError(
                 f"Failed to delete '{object_key}' from GCS: {exc}"
+            ) from exc
+
+    def object_exists(self, object_key: str) -> bool:
+        bucket = self._get_bucket()
+        try:
+            return bool(bucket.blob(object_key).exists())
+        except Exception as exc:
+            raise StorageOperationError(
+                f"Failed to check existence of '{object_key}' in GCS: {exc}"
             ) from exc
 
     def get_download_url(self, object_key: str, expires_in: int | None = None) -> str | None:
@@ -386,6 +414,20 @@ class CloudinaryStorageService(StorageService):
         # Deletion in Cloudinary requires resource_type + public_id; skip safely if URL-only.
         return None
 
+    def object_exists(self, object_key: str) -> bool:
+        self._validate()
+        import requests
+
+        if not object_key.startswith("http"):
+            return False
+        try:
+            resp = requests.head(object_key, timeout=30, allow_redirects=True)
+            return resp.status_code == 200
+        except Exception as exc:
+            raise StorageOperationError(
+                f"Failed to check Cloudinary object existence: {exc}"
+            ) from exc
+
 
 class LocalDevStorageService(StorageService):
     """Local filesystem storage strictly restricted to non-production development/testing."""
@@ -425,6 +467,10 @@ class LocalDevStorageService(StorageService):
         target = self._resolve_safe_path(object_key)
         if target.is_file():
             target.unlink()
+
+    def object_exists(self, object_key: str) -> bool:
+        target = self._resolve_safe_path(object_key)
+        return target.is_file()
 
 
 def build_storage_service(config: Member3Config | None = None) -> StorageService:

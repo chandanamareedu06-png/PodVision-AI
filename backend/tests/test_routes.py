@@ -57,7 +57,30 @@ def test_upload_validation_and_history_flow(client_and_state: Any) -> None:
     assert resp.status_code == 201
     body = resp.get_json()
     assert body["success"] is True
-    podcast_id = body["data"]["podcast_id"]
+    data = body["data"]
+    podcast_id = data["podcast_id"]
+    assert data["status"] == "uploaded"
+    assert data["transcription_status"] == "pending"
+    assert data["original_filename"] == "demo.wav"
+    assert data["stored_filename"].endswith("_demo.wav")
+    assert data["file_extension"] == "wav"
+    assert data["mime_type"] == "audio/wav"
+    assert data["file_size_bytes"] == len(wav_data)
+    assert data["storage_object_key"]
+    assert data["uploaded_at"]
+
+    # Confirm actual audio bytes exist in storage (not inside MongoDB)
+    storage = LocalDevStorageService(_tmp)
+    assert storage.object_exists(data["storage_object_key"]) is True
+    assert storage.download_bytes(data["storage_object_key"]) == wav_data
+
+    # Confirm MongoDB metadata document contains no binary data
+    stored_doc = _db.podcasts.find_one({"_id": ObjectId(podcast_id)})
+    assert stored_doc is not None
+    assert stored_doc["status"] == "uploaded"
+    assert stored_doc["transcription_status"] == "pending"
+    assert stored_doc["storage_object_key"] == data["storage_object_key"]
+    assert stored_doc["file_size_bytes"] == len(wav_data)
 
     # History lists uploaded episode
     hist = client.get("/api/audio/history")

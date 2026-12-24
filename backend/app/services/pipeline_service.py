@@ -71,11 +71,13 @@ def process_podcast_pipeline(
         return
 
     warnings: list[str] = []
+    transcription_completed = False
 
     try:
         repo.update_podcast_status(
             podcast_id,
             status="processing",
+            transcription_status="processing",
             stage="downloading_audio",
             progress=10,
             job_id=job_id,
@@ -87,7 +89,7 @@ def process_podcast_pipeline(
         stt = stt_provider or build_transcription_provider(cfg)
 
         audio_storage = podcast.get("audio_storage") or {}
-        object_key = audio_storage.get("object_key")
+        object_key = podcast.get("storage_object_key") or audio_storage.get("object_key")
         if not object_key:
             raise StorageError(
                 "Podcast record is missing cloud storage object_key.",
@@ -98,7 +100,9 @@ def process_podcast_pipeline(
 
         with tempfile.TemporaryDirectory(prefix="podvision_") as tmp_dir:
             original_name = podcast.get("original_filename") or "episode.mp3"
-            ext = Path(original_name).suffix or ".mp3"
+            ext = Path(original_name).suffix or (
+                f".{podcast['file_extension']}" if podcast.get("file_extension") else ".mp3"
+            )
             local_audio = os.path.join(tmp_dir, f"input{ext}")
             with open(local_audio, "wb") as f:
                 f.write(audio_bytes)
@@ -113,7 +117,7 @@ def process_podcast_pipeline(
             metadata = extract_audio_metadata(
                 local_audio,
                 filename=original_name,
-                mime_type=audio_storage.get("content_type", ""),
+                mime_type=podcast.get("mime_type") or audio_storage.get("content_type", ""),
             )
             processing_audio = local_audio
             converted_wav = os.path.join(tmp_dir, "normalized_16k.wav")
@@ -178,6 +182,14 @@ def process_podcast_pipeline(
                 model=transcript.model,
                 diarization_status=diarization_status,
                 diarization_reason=diarization_reason,
+            )
+            transcription_completed = True
+            repo.update_podcast_status(
+                podcast_id,
+                status="processing",
+                transcription_status="completed",
+                stage="transcript_saved",
+                progress=65,
             )
 
             # Stage 5: Content insights (summaries, topics, chapters, quotes, sentiment)
@@ -270,26 +282,48 @@ def process_podcast_pipeline(
         )
     except (ProviderNotConfiguredError, StorageError, AIProviderError) as exc:
         logger.warning("Processing failed for podcast %s: %s", podcast_id, exc)
-        repo.update_podcast_status(
+        _safe_mark_failed(
+            repo,
             podcast_id,
-            status="failed",
-            stage="failed",
-            progress=0,
             error_message=str(exc),
             error_code=getattr(exc, "error_code", "PROCESSING_FAILED"),
-            extra_fields={"ai_warnings": warnings},
+            warnings=warnings,
+            transcription_status="completed" if transcription_completed else "failed",
         )
     except Exception as exc:
         logger.exception("Unexpected error processing podcast %s", podcast_id)
+        _safe_mark_failed(
+            repo,
+            podcast_id,
+            error_message=f"Unexpected processing error: {exc}",
+            error_code="PROCESSING_FAILED",
+            warnings=warnings,
+            transcription_status="completed" if transcription_completed else "failed",
+        )
+
+
+def _safe_mark_failed(
+    repo: PodcastContentRepository,
+    podcast_id: ObjectId,
+    *,
+    error_message: str,
+    error_code: str,
+    warnings: list[str],
+    transcription_status: str = "failed",
+) -> None:
+    try:
         repo.update_podcast_status(
             podcast_id,
             status="failed",
+            transcription_status=transcription_status,
             stage="failed",
             progress=0,
-            error_message=f"Unexpected processing error: {exc}",
-            error_code="PROCESSING_FAILED",
+            error_message=error_message,
+            error_code=error_code,
             extra_fields={"ai_warnings": warnings},
         )
+    except Exception:
+        logger.exception("Failed to record failure status for podcast %s", podcast_id)
 
 
 def _run_insight_step(warnings: list[str], label: str, fn: Any) -> None:
