@@ -166,6 +166,7 @@ class PodcastContentRepository:
         model: str,
         diarization_status: str = "unavailable",
         diarization_reason: str | None = None,
+        quality: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         now = utc_now()
         doc = {
@@ -180,6 +181,7 @@ class PodcastContentRepository:
             "model": model,
             "diarization_status": diarization_status,
             "diarization_reason": diarization_reason,
+            "quality": quality,
             "updated_at": now,
         }
         self.db.transcripts.update_one(
@@ -188,6 +190,14 @@ class PodcastContentRepository:
             upsert=True,
         )
         return self.db.transcripts.find_one({"podcast_id": podcast_id}) or doc
+
+    def clear_generated_insights(self, podcast_id: ObjectId) -> None:
+        """Remove stale summaries/insights when a re-processed transcript is unreliable."""
+        self.db.summaries.delete_many({"podcast_id": podcast_id})
+        self.db.topics.delete_many({"podcast_id": podcast_id})
+        self.db.chapters.delete_many({"podcast_id": podcast_id})
+        self.db.quotations.delete_many({"podcast_id": podcast_id})
+        self.db.sentiments.delete_many({"podcast_id": podcast_id})
 
     def get_transcript(self, podcast_id: ObjectId) -> dict[str, Any] | None:
         return self.db.transcripts.find_one({"podcast_id": podcast_id})

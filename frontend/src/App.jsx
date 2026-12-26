@@ -12,6 +12,7 @@ import {
   Insights,
   Landing,
   Login,
+  MyPodcasts,
   Presentation,
   Processing,
   Quiz,
@@ -65,6 +66,7 @@ export function App() {
               <Route path="/dashboard" element={<Dashboard />} />
 
               {/* Member 4 Workspace Routes */}
+              <Route path="/my-podcasts" element={<MyPodcasts />} />
               <Route path="/upload" element={<Upload />} />
               <Route path="/podcasts/:podcastId/processing" element={<Processing />} />
               <Route path="/podcasts/:podcastId/transcript" element={<Transcript />} />

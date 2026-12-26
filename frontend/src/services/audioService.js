@@ -1,6 +1,18 @@
 import { apiRequest } from './apiClient.js';
 
 export const SUPPORTED_AUDIO_EXTENSIONS = ['.mp3', '.wav', '.m4a'];
+export const TRANSCRIPTION_LANGUAGES = [
+  { code: '', label: 'Auto-detect language' },
+  { code: 'en', label: 'English (en)' },
+  { code: 'te', label: 'Telugu (te)' },
+  { code: 'hi', label: 'Hindi (hi)' },
+  { code: 'ta', label: 'Tamil (ta)' },
+  { code: 'kn', label: 'Kannada (kn)' },
+  { code: 'ml', label: 'Malayalam (ml)' },
+  { code: 'es', label: 'Spanish (es)' },
+  { code: 'fr', label: 'French (fr)' },
+  { code: 'de', label: 'German (de)' },
+];
 export const SUPPORTED_AUDIO_MIME_TYPES = [
   'audio/mpeg',
   'audio/mp3',
@@ -73,6 +85,16 @@ export function normalizeAudioJob(payload) {
     stage: podcast.stage || podcast.current_step || data.stage || '',
     error: podcast.error || podcast.error_message || data.error_message || null,
     errorCode: podcast.error_code || data.error_code || null,
+    storageProvider: podcast.storage_provider || data.storage_provider || null,
+    hasStoredAudio:
+      typeof podcast.has_stored_audio === 'boolean'
+        ? podcast.has_stored_audio
+        : typeof data.has_stored_audio === 'boolean'
+          ? data.has_stored_audio
+          : null,
+    reprocessCount: Number(podcast.reprocess_count ?? data.reprocess_count ?? 0),
+    language: podcast.language || data.language || null,
+    transcriptQuality: podcast.transcript_quality || data.transcript_quality || null,
     diarizationStatus: podcast.diarization_status || data.diarization_status || null,
     diarizationReason: podcast.diarization_reason || data.diarization_reason || null,
     aiWarnings: Array.isArray(podcast.ai_warnings)
@@ -142,6 +164,26 @@ export async function startAudioProcessing({ podcastId, options = {}, signal } =
     method: 'POST',
     body: {
       podcast_id: id,
+      ...options,
+    },
+    signal,
+  });
+
+  return {
+    ...normalizeAudioJob(response),
+    message: response?.message || '',
+  };
+}
+
+/**
+ * Re-runs the full AI processing pipeline for an existing podcast using its
+ * original audio file stored in persistent storage via POST /api/audio/reprocess/<podcast_id>.
+ */
+export async function reprocessAudio({ podcastId, options = {}, signal } = {}) {
+  const id = requirePodcastId(podcastId);
+  const response = await apiRequest(`/api/audio/reprocess/${encodeId(id)}`, {
+    method: 'POST',
+    body: {
       ...options,
     },
     signal,

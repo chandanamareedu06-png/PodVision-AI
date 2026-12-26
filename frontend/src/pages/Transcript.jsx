@@ -22,6 +22,7 @@ function parseTranscriptPayload(data) {
       language: '',
       wordCount: null,
       provider: '',
+      quality: null,
       diarizationStatus: null,
       diarizationReason: '',
     };
@@ -34,6 +35,7 @@ function parseTranscriptPayload(data) {
       language: '',
       wordCount: null,
       provider: '',
+      quality: null,
       diarizationStatus: null,
       diarizationReason: '',
     };
@@ -84,6 +86,7 @@ function parseTranscriptPayload(data) {
     language: data.language || '',
     wordCount: typeof data.word_count === 'number' ? data.word_count : null,
     provider: data.provider || '',
+    quality: data.quality || null,
     diarizationStatus,
     diarizationReason: data.diarization_reason || '',
   };
@@ -227,6 +230,18 @@ export function Transcript() {
         </Card>
       ) : (
         <>
+          {parsed.quality?.reliable === false && (
+            <Alert variant="warning" title="Transcript may be incomplete or unreliable">
+              <p>{parsed.quality.reason}</p>
+            </Alert>
+          )}
+
+          {parsed.quality?.status === 'short' && parsed.quality?.warnings?.length > 0 && (
+            <Alert variant="info" title="Short audio notice">
+              <p>{parsed.quality.warnings[0]}</p>
+            </Alert>
+          )}
+
           {parsed.diarizationStatus === 'unavailable' && (
             <Alert variant="info" title="Speaker diarization unavailable">
               {parsed.diarizationReason ||

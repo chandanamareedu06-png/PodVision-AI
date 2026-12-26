@@ -91,6 +91,10 @@ class StorageService(ABC):
         """Return a temporary signed download URL if supported by the backend."""
         return None
 
+    def object_exists(self, object_key: str) -> bool:
+        """Return True if ``object_key`` exists in persistent storage."""
+        return bool(object_key)
+
 
 class S3CompatibleStorageService(StorageService):
     """S3-compatible object storage (AWS S3, Cloudflare R2, Backblaze B2, MinIO)."""
@@ -212,6 +216,16 @@ class S3CompatibleStorageService(StorageService):
         except Exception:
             return None
 
+    def object_exists(self, object_key: str) -> bool:
+        if not object_key:
+            return False
+        client = self._get_client()
+        try:
+            client.head_object(Bucket=self.bucket, Key=object_key)
+            return True
+        except Exception:
+            return False
+
 
 class GCSStorageService(StorageService):
     """Google Cloud Storage backend using ``google-cloud-storage``."""
@@ -295,6 +309,15 @@ class GCSStorageService(StorageService):
             )
         except Exception:
             return None
+
+    def object_exists(self, object_key: str) -> bool:
+        if not object_key:
+            return False
+        bucket = self._get_bucket()
+        try:
+            return bool(bucket.blob(object_key).exists())
+        except Exception:
+            return False
 
 
 class CloudinaryStorageService(StorageService):
@@ -386,6 +409,21 @@ class CloudinaryStorageService(StorageService):
         # Deletion in Cloudinary requires resource_type + public_id; skip safely if URL-only.
         return None
 
+    def object_exists(self, object_key: str) -> bool:
+        self._validate()
+        if not object_key or not object_key.startswith("http"):
+            return False
+        import requests
+
+        try:
+            resp = requests.head(object_key, allow_redirects=True, timeout=15)
+            if resp.status_code == 405:
+                resp = requests.get(object_key, stream=True, timeout=15)
+                resp.close()
+            return 200 <= resp.status_code < 300
+        except Exception:
+            return False
+
 
 class LocalDevStorageService(StorageService):
     """Local filesystem storage strictly restricted to non-production development/testing."""
@@ -425,6 +463,14 @@ class LocalDevStorageService(StorageService):
         target = self._resolve_safe_path(object_key)
         if target.is_file():
             target.unlink()
+
+    def object_exists(self, object_key: str) -> bool:
+        if not object_key:
+            return False
+        try:
+            return self._resolve_safe_path(object_key).is_file()
+        except StorageOperationError:
+            return False
 
 
 def build_storage_service(config: Member3Config | None = None) -> StorageService:
@@ -494,7 +540,9 @@ def build_storage_service(config: Member3Config | None = None) -> StorageService
                 "STORAGE_PROVIDER=local is disallowed in production (ephemeral filesystem). "
                 "Configure a cloud object storage provider (s3, r2, gcs, or cloudinary)."
             )
-        base_dir = cfg.local_storage_dir or os.path.join(os.getcwd(), ".dev_storage")
+        base_dir = cfg.local_storage_dir or str(
+            Path(__file__).resolve().parents[2] / ".dev_storage"
+        )
         return LocalDevStorageService(base_dir)
 
     raise StorageNotConfiguredError(

@@ -17,8 +17,30 @@ const SUMMARY_TABS = [
 ];
 
 function parseSummaryPayload(data) {
-  if (!data) return { short: '', medium: '', detailed: '', keyPoints: [], provider: '', model: '' };
-  if (typeof data === 'string') return { short: '', medium: data, detailed: '', keyPoints: [], provider: '', model: '' };
+  if (!data) {
+    return {
+      short: '',
+      medium: '',
+      detailed: '',
+      keyPoints: [],
+      language: '',
+      quality: null,
+      provider: '',
+      model: '',
+    };
+  }
+  if (typeof data === 'string') {
+    return {
+      short: '',
+      medium: data,
+      detailed: '',
+      keyPoints: [],
+      language: '',
+      quality: null,
+      provider: '',
+      model: '',
+    };
+  }
 
   const source = data.summary && typeof data.summary === 'object' ? data.summary : data;
   const keyPoints = Array.isArray(data.key_takeaways)
@@ -40,6 +62,8 @@ function parseSummaryPayload(data) {
     ).trim(),
     detailed: String(source.detailed || source.detailed_summary || source.long || '').trim(),
     keyPoints: keyPoints.map((p) => (typeof p === 'string' ? p : p?.text || p?.title || '')).filter(Boolean),
+    language: data.language || '',
+    quality: data.quality || null,
     provider: data.provider || '',
     model: data.model || '',
   };
@@ -143,9 +167,11 @@ export function Summary() {
       ) : error ? (
         <Alert variant={error.variant} title={error.title}>
           <p style={{ marginBottom: 'var(--space-3)' }}>{error.message}</p>
-          <Button variant="secondary" size="sm" icon={RefreshCw} onClick={() => loadSummary()}>
-            Retry
-          </Button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
+            <Button variant="secondary" size="sm" icon={RefreshCw} onClick={() => loadSummary()}>
+              Retry
+            </Button>
+          </div>
         </Alert>
       ) : !hasAny ? (
         <Card>
@@ -162,10 +188,23 @@ export function Summary() {
         </Card>
       ) : (
         <>
+          {parsed.quality?.warnings?.length > 0 && (
+            <Alert variant={parsed.quality.reliable === false ? 'warning' : 'info'} title={parsed.quality.status === 'short' ? 'Short audio summary notice' : 'Transcription notice'}>
+              <p>{parsed.quality.warnings[0]}</p>
+            </Alert>
+          )}
+
           <Card>
             <CardHeader
               title="Summary View"
-              subtitle={SUMMARY_TABS.find((t) => t.key === activeLength)?.hint}
+              subtitle={
+                [
+                  SUMMARY_TABS.find((t) => t.key === activeLength)?.hint,
+                  parsed.language ? `Language: ${parsed.language}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              }
               action={
                 <div className="pv-segmented" role="tablist" aria-label="Summary length">
                   {SUMMARY_TABS.map((tab) => (

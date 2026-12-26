@@ -75,14 +75,21 @@ export function isNotConfiguredError(error) {
 
 export function getErrorPresentation(error, fallbackMessage = 'Request failed.') {
   if (!error) return null;
+  const code = String(error.errorCode || '').toUpperCase();
   const notConfigured = isNotConfiguredError(error);
+  const unreliableTranscript = code === 'TRANSCRIPT_UNRELIABLE';
   return {
-    variant: notConfigured ? 'warning' : 'error',
-    title: notConfigured ? 'Service or AI model not configured' : 'Unable to complete request',
+    variant: notConfigured || unreliableTranscript ? 'warning' : 'error',
+    title: unreliableTranscript
+      ? 'Transcript unreliable — summary skipped'
+      : notConfigured
+        ? 'Service or AI model not configured'
+        : 'Unable to complete request',
     message: error.message || fallbackMessage,
     errorCode: error.errorCode || '',
     status: error.status || 0,
     notConfigured,
+    unreliableTranscript,
   };
 }
 

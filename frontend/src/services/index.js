@@ -18,9 +18,11 @@ export { fetchPodcastHistory } from './podcastService.js';
 export {
   SUPPORTED_AUDIO_EXTENSIONS,
   SUPPORTED_AUDIO_MIME_TYPES,
+  TRANSCRIPTION_LANGUAGES,
   fetchAudioStatus,
   fetchProviderStatus,
   normalizeAudioJob,
+  reprocessAudio,
   startAudioProcessing,
   uploadAudio,
   validateAudioFile,

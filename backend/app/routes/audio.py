@@ -140,23 +140,15 @@ def upload_audio() -> Any:
     )
 
 
-@audio_bp.route("/process", methods=["POST"])
-@require_auth
-def process_audio() -> Any:
-    """Queue asynchronous audio transcription and AI insight generation."""
-    cfg = load_member3_config()
-    try:
-        user_id = get_current_user_oid()
-    except (PermissionError, ValueError) as exc:
-        return error_response(str(exc), "UNAUTHORIZED", status_code=401)
-
-    body = request.get_json(silent=True) or {}
-    raw_podcast_id = str(body.get("podcast_id") or "").strip()
-    try:
-        podcast_id = parse_object_id(raw_podcast_id, "podcast_id")
-    except ValueError as exc:
-        return error_response(str(exc), "VALIDATION_ERROR", status_code=400)
-
+def _queue_podcast_processing(
+    *,
+    podcast_id: ObjectId,
+    user_id: ObjectId,
+    body: dict[str, Any],
+    cfg: Any,
+    is_reprocess: bool = False,
+) -> Any:
+    """Validate storage/STT/audio existence and queue the complete AI pipeline."""
     db = get_mongo_db()
     repo = PodcastContentRepository(db)
     podcast = repo.get_podcast(podcast_id, user_id=user_id)
@@ -172,6 +164,7 @@ def process_audio() -> Any:
                 "status": podcast.get("status"),
                 "stage": podcast.get("stage"),
                 "progress": podcast.get("progress", 0),
+                "reprocess_count": int(podcast.get("reprocess_count") or 0),
             },
             status_code=202,
         )
@@ -179,7 +172,7 @@ def process_audio() -> Any:
     # Validate cloud storage and STT provider before queuing so missing credentials
     # return an immediate, actionable 503 configuration error.
     try:
-        build_storage_service(cfg)
+        storage = build_storage_service(cfg)
     except StorageNotConfiguredError as exc:
         return error_response(str(exc), exc.error_code, status_code=503)
 
@@ -188,18 +181,44 @@ def process_audio() -> Any:
     except ProviderNotConfiguredError as exc:
         return error_response(str(exc), exc.error_code, status_code=503)
 
+    audio_storage = podcast.get("audio_storage") or {}
+    object_key = podcast.get("storage_object_key") or audio_storage.get("object_key")
+    if not object_key:
+        return error_response(
+            "Original audio file reference is missing for this podcast. "
+            "Upload the audio again after configuring persistent cloud storage.",
+            "AUDIO_FILE_MISSING",
+            status_code=409,
+        )
+
+    if not storage.object_exists(object_key):
+        return error_response(
+            "The original audio file could not be found in persistent storage. "
+            "Confirm your cloud storage configuration matches where this file was uploaded.",
+            "AUDIO_FILE_MISSING",
+            status_code=409,
+        )
+
     language = body.get("language")
     enable_diarization = bool(body.get("enable_diarization", True))
     generate_insights = bool(body.get("generate_insights", True))
 
     job_id = uuid.uuid4().hex
+    previous_runs = int(podcast.get("reprocess_count") or 0)
+    reprocess_count = previous_runs + 1 if is_reprocess or podcast.get("completed_at") else previous_runs
+
     repo.update_podcast_status(
         podcast_id,
         status="queued",
         stage="queued",
         progress=0,
         job_id=job_id,
-        extra_fields={"error_message": None, "error_code": None, "ai_warnings": []},
+        extra_fields={
+            "error_message": None,
+            "error_code": None,
+            "ai_warnings": [],
+            "reprocess_count": reprocess_count,
+        },
     )
 
     submit_background_job(
@@ -219,15 +238,67 @@ def process_audio() -> Any:
     )
 
     return success_response(
-        "Audio processing job queued.",
+        "Audio reprocessing job queued." if is_reprocess else "Audio processing job queued.",
         {
             "podcast_id": podcast_id,
             "job_id": job_id,
             "status": "queued",
             "stage": "queued",
             "progress": 0,
+            "reprocess_count": reprocess_count,
         },
         status_code=202,
+    )
+
+
+@audio_bp.route("/process", methods=["POST"])
+@require_auth
+def process_audio() -> Any:
+    """Queue asynchronous audio transcription and AI insight generation."""
+    cfg = load_member3_config()
+    try:
+        user_id = get_current_user_oid()
+    except (PermissionError, ValueError) as exc:
+        return error_response(str(exc), "UNAUTHORIZED", status_code=401)
+
+    body = request.get_json(silent=True) or {}
+    raw_podcast_id = str(body.get("podcast_id") or "").strip()
+    try:
+        podcast_id = parse_object_id(raw_podcast_id, "podcast_id")
+    except ValueError as exc:
+        return error_response(str(exc), "VALIDATION_ERROR", status_code=400)
+
+    return _queue_podcast_processing(
+        podcast_id=podcast_id,
+        user_id=user_id,
+        body=body,
+        cfg=cfg,
+        is_reprocess=False,
+    )
+
+
+@audio_bp.route("/reprocess/<podcast_id>", methods=["POST"])
+@require_auth
+def reprocess_audio(podcast_id: str) -> Any:
+    """Re-run the full AI pipeline using the original audio in persistent storage."""
+    cfg = load_member3_config()
+    try:
+        user_id = get_current_user_oid()
+    except (PermissionError, ValueError) as exc:
+        return error_response(str(exc), "UNAUTHORIZED", status_code=401)
+
+    try:
+        oid = parse_object_id(podcast_id, "podcast_id")
+    except ValueError as exc:
+        return error_response(str(exc), "INVALID_ID", status_code=400)
+
+    body = request.get_json(silent=True) or {}
+    return _queue_podcast_processing(
+        podcast_id=oid,
+        user_id=user_id,
+        body=body,
+        cfg=cfg,
+        is_reprocess=True,
     )
 
 
@@ -262,16 +333,25 @@ def get_audio_status(podcast_id: str) -> Any:
         "assets_count": len(repo.list_generated_assets(oid)),
     }
 
+    audio_storage = podcast.get("audio_storage") or {}
+    object_key = podcast.get("storage_object_key") or audio_storage.get("object_key")
+
     return success_response(
         "Processing status retrieved.",
         {
             "podcast_id": oid,
             "job_id": podcast.get("job_id"),
             "title": podcast.get("title"),
+            "original_filename": podcast.get("original_filename"),
             "status": podcast.get("status"),
             "stage": podcast.get("stage"),
             "progress": podcast.get("progress", 0),
             "duration_seconds": podcast.get("duration_seconds"),
+            "storage_provider": audio_storage.get("provider") or None,
+            "has_stored_audio": bool(object_key),
+            "reprocess_count": int(podcast.get("reprocess_count") or 0),
+            "language": podcast.get("language"),
+            "transcript_quality": podcast.get("transcript_quality"),
             "diarization_status": podcast.get("diarization_status"),
             "diarization_reason": podcast.get("diarization_reason"),
             "error_message": podcast.get("error_message"),
@@ -308,22 +388,48 @@ def get_audio_history() -> Any:
     repo = PodcastContentRepository(db)
     docs = repo.list_podcasts_for_user(user_id, limit=limit, skip=skip)
 
-    items = [
-        {
-            "podcast_id": d["_id"],
-            "title": d.get("title"),
-            "original_filename": d.get("original_filename"),
-            "status": d.get("status"),
-            "stage": d.get("stage"),
-            "progress": d.get("progress", 0),
-            "duration_seconds": d.get("duration_seconds"),
-            "audio_url": d.get("audio_url"),
-            "error_message": d.get("error_message"),
-            "created_at": d.get("created_at"),
-            "updated_at": d.get("updated_at"),
+    items = []
+    for d in docs:
+        pid = d["_id"]
+        audio_storage = d.get("audio_storage") or {}
+        audio_meta = d.get("audio_metadata") or {}
+        object_key = d.get("storage_object_key") or audio_storage.get("object_key")
+        available = {
+            "transcript": repo.get_transcript(pid) is not None,
+            "summary": repo.get_summary(pid) is not None,
+            "topics": repo.get_topics(pid) is not None,
+            "chapters": repo.get_chapters(pid) is not None,
+            "quotes": repo.get_quotations(pid) is not None,
+            "sentiment": repo.get_sentiment(pid) is not None,
+            "quiz": repo.get_latest_quiz(pid) is not None,
+            "assets_count": len(repo.list_generated_assets(pid)),
         }
-        for d in docs
-    ]
+        items.append(
+            {
+                "podcast_id": pid,
+                "title": d.get("title"),
+                "original_filename": d.get("original_filename"),
+                "status": d.get("status"),
+                "stage": d.get("stage"),
+                "progress": d.get("progress", 0),
+                "duration_seconds": d.get("duration_seconds"),
+                "file_size": audio_storage.get("size_bytes") or audio_meta.get("size_bytes"),
+                "storage_provider": audio_storage.get("provider") or None,
+                "has_stored_audio": bool(object_key),
+                "audio_url": d.get("audio_url"),
+                "language": d.get("language"),
+                "transcript_quality": d.get("transcript_quality"),
+                "reprocess_count": int(d.get("reprocess_count") or 0),
+                "available_content": available,
+                "ai_warnings": d.get("ai_warnings", []),
+                "error_message": d.get("error_message"),
+                "error_code": d.get("error_code"),
+                "started_at": d.get("started_at"),
+                "completed_at": d.get("completed_at"),
+                "created_at": d.get("created_at"),
+                "updated_at": d.get("updated_at"),
+            }
+        )
 
     return success_response(
         "Audio history retrieved.",

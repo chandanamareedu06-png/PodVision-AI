@@ -22,6 +22,15 @@ from app.ai_models.base import (
 )
 
 
+def _optional_float(value: Any) -> float | None:
+    if value is None:
+        return None
+    try:
+        return round(float(value), 4)
+    except (TypeError, ValueError):
+        return None
+
+
 def _normalize_segments(raw_segments: list[dict[str, Any]] | None) -> list[TranscriptSegment]:
     segments: list[TranscriptSegment] = []
     for item in raw_segments or []:
@@ -41,6 +50,9 @@ def _normalize_segments(raw_segments: list[dict[str, Any]] | None) -> list[Trans
                 start=round(max(0.0, start), 3),
                 end=round(max(start, end), 3),
                 text=text,
+                avg_logprob=_optional_float(item.get("avg_logprob")),
+                no_speech_prob=_optional_float(item.get("no_speech_prob")),
+                compression_ratio=_optional_float(item.get("compression_ratio")),
             )
         )
     return segments
@@ -90,6 +102,16 @@ class OpenAICompatibleWhisperProvider(TranscriptionProvider):
         if not os.path.isfile(audio_path):
             raise ProviderRequestError(f"Audio file not found for transcription: {audio_path}")
 
+        # OpenAI and Groq Whisper APIs enforce a 25 MB maximum upload size per request.
+        max_whisper_http_bytes = 25 * 1024 * 1024
+        if self.name in {"openai", "groq"} and os.path.getsize(audio_path) > max_whisper_http_bytes:
+            size_mb = os.path.getsize(audio_path) / (1024 * 1024)
+            raise ProviderRequestError(
+                f"Audio file is {size_mb:.1f} MB, which exceeds the 25 MB limit for "
+                f"the {self.name} Whisper API. Compress or split the audio below 25 MB.",
+                error_code="AUDIO_TOO_LARGE_FOR_STT",
+            )
+
         try:
             import requests
         except ImportError as exc:
@@ -106,9 +128,11 @@ class OpenAICompatibleWhisperProvider(TranscriptionProvider):
             "model": self.model,
             "response_format": "verbose_json",
             "timestamp_granularities[]": "segment",
+            "temperature": "0",
         }
-        if language:
-            form_data["language"] = language
+        normalized_lang = (language or "").strip().lower()
+        if normalized_lang and normalized_lang not in {"auto", "detect"}:
+            form_data["language"] = normalized_lang
 
         try:
             with open(audio_path, "rb") as audio_file:

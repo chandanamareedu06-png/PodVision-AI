@@ -101,6 +101,7 @@ def get_transcript(podcast_id: str) -> Any:
             "word_count": doc.get("word_count", 0),
             "language": doc.get("language"),
             "duration_seconds": doc.get("duration_seconds"),
+            "quality": doc.get("quality"),
             "diarization_status": doc.get("diarization_status", "unavailable"),
             "diarization_reason": doc.get("diarization_reason"),
             "speakers": speakers,
@@ -121,7 +122,16 @@ def get_summary(podcast_id: str) -> Any:
 
     repo: PodcastContentRepository = repo_or_err
     doc = repo.get_summary(oid)
+    transcript_doc = repo.get_transcript(oid)
+    quality = (transcript_doc or {}).get("quality") or (_podcast or {}).get("transcript_quality")
     if doc is None:
+        if quality and quality.get("reliable") is False:
+            return error_response(
+                quality.get("reason")
+                or "Transcription appears empty, incomplete, or unreliable. Summary generation was skipped.",
+                "TRANSCRIPT_UNRELIABLE",
+                status_code=422,
+            )
         return error_response(
             "Summary is not available yet for this podcast.",
             "CONTENT_NOT_FOUND",
@@ -136,6 +146,8 @@ def get_summary(podcast_id: str) -> Any:
             "medium": doc.get("medium", ""),
             "detailed": doc.get("detailed", ""),
             "key_takeaways": doc.get("key_takeaways", []),
+            "language": (transcript_doc or {}).get("language"),
+            "quality": quality,
             "provider": doc.get("provider"),
             "model": doc.get("model"),
             "updated_at": doc.get("updated_at"),
@@ -174,6 +186,8 @@ def get_insights(podcast_id: str) -> Any:
             "podcast_id": oid,
             "title": podcast.get("title"),
             "status": podcast.get("status"),
+            "language": podcast.get("language"),
+            "transcript_quality": podcast.get("transcript_quality"),
             "ai_warnings": podcast.get("ai_warnings", []),
             "topics": topics_doc.get("topics", []) if topics_doc else [],
             "chapters": chapters_doc.get("chapters", []) if chapters_doc else [],

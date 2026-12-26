@@ -42,6 +42,7 @@ from app.services.storage_service import (
     build_storage_service,
 )
 from app.utils.audio import convert_to_wav_mono_16k, extract_audio_metadata
+from app.utils.transcript_quality import assess_transcript_quality
 
 
 logger = logging.getLogger(__name__)
@@ -87,10 +88,11 @@ def process_podcast_pipeline(
         stt = stt_provider or build_transcription_provider(cfg)
 
         audio_storage = podcast.get("audio_storage") or {}
-        object_key = audio_storage.get("object_key")
+        object_key = podcast.get("storage_object_key") or audio_storage.get("object_key")
         if not object_key:
             raise StorageError(
-                "Podcast record is missing cloud storage object_key.",
+                "Podcast record is missing persistent storage object_key. "
+                "Re-upload the audio after configuring cloud object storage.",
                 error_code="MISSING_AUDIO_REFERENCE",
             )
 
@@ -98,7 +100,9 @@ def process_podcast_pipeline(
 
         with tempfile.TemporaryDirectory(prefix="podvision_") as tmp_dir:
             original_name = podcast.get("original_filename") or "episode.mp3"
-            ext = Path(original_name).suffix or ".mp3"
+            ext = Path(original_name).suffix or (
+                f".{podcast['file_extension']}" if podcast.get("file_extension") else ".mp3"
+            )
             local_audio = os.path.join(tmp_dir, f"input{ext}")
             with open(local_audio, "wb") as f:
                 f.write(audio_bytes)
@@ -113,7 +117,7 @@ def process_podcast_pipeline(
             metadata = extract_audio_metadata(
                 local_audio,
                 filename=original_name,
-                mime_type=audio_storage.get("content_type", ""),
+                mime_type=podcast.get("mime_type") or audio_storage.get("content_type", ""),
             )
             processing_audio = local_audio
             converted_wav = os.path.join(tmp_dir, "normalized_16k.wav")
@@ -167,6 +171,17 @@ def process_podcast_pipeline(
                 )
 
             segment_dicts = [s.to_dict() for s in segments]
+            quality = assess_transcript_quality(
+                full_text=transcript.full_text,
+                segments=segment_dicts,
+                duration_seconds=duration_seconds,
+                language=transcript.language,
+            )
+            quality_dict = quality.to_dict()
+            for q_warn in quality.warnings:
+                if q_warn not in warnings:
+                    warnings.append(q_warn)
+
             repo.save_transcript(
                 podcast_id=podcast_id,
                 user_id=user_id,
@@ -178,82 +193,98 @@ def process_podcast_pipeline(
                 model=transcript.model,
                 diarization_status=diarization_status,
                 diarization_reason=diarization_reason,
+                quality=quality_dict,
             )
 
             # Stage 5: Content insights (summaries, topics, chapters, quotes, sentiment)
-            if generate_insights and transcript.full_text.strip():
-                repo.update_podcast_status(
-                    podcast_id,
-                    status="processing",
-                    stage="generating_insights",
-                    progress=75,
-                )
-                llm = llm_provider or build_llm_provider(cfg)
-                if not llm.is_configured():
-                    reason = getattr(
-                        llm,
-                        "reason",
-                        "LLM provider is not configured; transcript saved without AI insights.",
+            if generate_insights:
+                if not quality.reliable:
+                    repo.clear_generated_insights(podcast_id)
+                    logger.warning(
+                        "Skipping AI insight generation for podcast %s: transcript status=%s (%s)",
+                        podcast_id,
+                        quality.status,
+                        quality.reason,
                     )
-                    warnings.append(reason)
                 else:
-                    title = podcast.get("title", "")
-                    _run_insight_step(
-                        warnings,
-                        "summary",
-                        lambda: repo.save_summary(
-                            podcast_id=podcast_id,
-                            user_id=user_id,
-                            payload=llm.generate_summaries(transcript.full_text, title=title).to_dict(),
-                        ),
+                    repo.update_podcast_status(
+                        podcast_id,
+                        status="processing",
+                        stage="generating_insights",
+                        progress=75,
                     )
-                    _run_insight_step(
-                        warnings,
-                        "topics",
-                        lambda: repo.save_topics(
-                            podcast_id=podcast_id,
-                            user_id=user_id,
-                            topics=[t.to_dict() for t in llm.extract_topics(transcript.full_text)],
-                            provider=llm.name,
-                            model=llm.model,
-                        ),
-                    )
-                    _run_insight_step(
-                        warnings,
-                        "chapters",
-                        lambda: repo.save_chapters(
-                            podcast_id=podcast_id,
-                            user_id=user_id,
-                            chapters=[
-                                c.to_dict()
-                                for c in llm.extract_chapters(
-                                    segments, duration_seconds=duration_seconds
-                                )
-                            ],
-                            provider=llm.name,
-                            model=llm.model,
-                        ),
-                    )
-                    _run_insight_step(
-                        warnings,
-                        "quotes",
-                        lambda: repo.save_quotations(
-                            podcast_id=podcast_id,
-                            user_id=user_id,
-                            quotes=[q.to_dict() for q in llm.extract_quotes(segments)],
-                            provider=llm.name,
-                            model=llm.model,
-                        ),
-                    )
-                    _run_insight_step(
-                        warnings,
-                        "sentiment",
-                        lambda: repo.save_sentiment(
-                            podcast_id=podcast_id,
-                            user_id=user_id,
-                            payload=llm.estimate_sentiment(segments).to_dict(),
-                        ),
-                    )
+                    llm = llm_provider or build_llm_provider(cfg)
+                    if not llm.is_configured():
+                        reason = getattr(
+                            llm,
+                            "reason",
+                            "LLM provider is not configured; transcript saved without AI insights.",
+                        )
+                        warnings.append(reason)
+                    else:
+                        title = podcast.get("title", "")
+                        _run_insight_step(
+                            warnings,
+                            "summary",
+                            lambda: repo.save_summary(
+                                podcast_id=podcast_id,
+                                user_id=user_id,
+                                payload=_call_generate_summaries(
+                                    llm,
+                                    transcript.full_text,
+                                    title=title,
+                                    language=transcript.language,
+                                    is_short_audio=quality.is_short_audio,
+                                ).to_dict(),
+                            ),
+                        )
+                        _run_insight_step(
+                            warnings,
+                            "topics",
+                            lambda: repo.save_topics(
+                                podcast_id=podcast_id,
+                                user_id=user_id,
+                                topics=[t.to_dict() for t in llm.extract_topics(transcript.full_text)],
+                                provider=llm.name,
+                                model=llm.model,
+                            ),
+                        )
+                        _run_insight_step(
+                            warnings,
+                            "chapters",
+                            lambda: repo.save_chapters(
+                                podcast_id=podcast_id,
+                                user_id=user_id,
+                                chapters=[
+                                    c.to_dict()
+                                    for c in llm.extract_chapters(
+                                        segments, duration_seconds=duration_seconds
+                                    )
+                                ],
+                                provider=llm.name,
+                                model=llm.model,
+                            ),
+                        )
+                        _run_insight_step(
+                            warnings,
+                            "quotes",
+                            lambda: repo.save_quotations(
+                                podcast_id=podcast_id,
+                                user_id=user_id,
+                                quotes=[q.to_dict() for q in llm.extract_quotes(segments)],
+                                provider=llm.name,
+                                model=llm.model,
+                            ),
+                        )
+                        _run_insight_step(
+                            warnings,
+                            "sentiment",
+                            lambda: repo.save_sentiment(
+                                podcast_id=podcast_id,
+                                user_id=user_id,
+                                payload=llm.estimate_sentiment(segments).to_dict(),
+                            ),
+                        )
 
         repo.update_podcast_status(
             podcast_id,
@@ -263,6 +294,8 @@ def process_podcast_pipeline(
             extra_fields={
                 "audio_metadata": metadata.to_dict(),
                 "duration_seconds": duration_seconds,
+                "language": transcript.language,
+                "transcript_quality": quality_dict,
                 "diarization_status": diarization_status,
                 "diarization_reason": diarization_reason,
                 "ai_warnings": warnings,
@@ -290,6 +323,26 @@ def process_podcast_pipeline(
             error_code="PROCESSING_FAILED",
             extra_fields={"ai_warnings": warnings},
         )
+
+
+def _call_generate_summaries(
+    llm: LLMProvider,
+    transcript_text: str,
+    *,
+    title: str,
+    language: str | None,
+    is_short_audio: bool,
+) -> Any:
+    """Call ``llm.generate_summaries`` while staying compatible with custom subclasses/stubs."""
+    try:
+        return llm.generate_summaries(
+            transcript_text,
+            title=title,
+            language=language,
+            is_short_audio=is_short_audio,
+        )
+    except TypeError:
+        return llm.generate_summaries(transcript_text, title=title)
 
 
 def _run_insight_step(warnings: list[str], label: str, fn: Any) -> None:

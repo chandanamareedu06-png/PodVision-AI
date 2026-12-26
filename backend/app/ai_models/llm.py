@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import time
 from typing import Any
 
 from app.ai_models.base import (
@@ -72,21 +74,42 @@ class OpenAICompatibleLLMProvider(LLMProvider):
             "response_format": {"type": "json_object"},
         }
 
-        try:
-            resp = requests.post(
-                endpoint, headers=headers, json=payload, timeout=self.timeout_seconds
-            )
-            # Some OpenAI-compatible endpoints reject response_format=json_object.
-            if resp.status_code == 400 and "response_format" in resp.text.lower():
-                payload.pop("response_format", None)
+        resp = None
+        max_attempts = 3
+        for attempt in range(max_attempts):
+            try:
                 resp = requests.post(
                     endpoint, headers=headers, json=payload, timeout=self.timeout_seconds
                 )
-        except Exception as exc:
-            raise ProviderRequestError(
-                f"Failed to contact LLM provider ({self.name}): {exc}"
-            ) from exc
+                # Some OpenAI-compatible endpoints reject response_format=json_object.
+                if resp.status_code == 400 and "response_format" in resp.text.lower():
+                    payload.pop("response_format", None)
+                    resp = requests.post(
+                        endpoint, headers=headers, json=payload, timeout=self.timeout_seconds
+                    )
+            except Exception as exc:
+                raise ProviderRequestError(
+                    f"Failed to contact LLM provider ({self.name}): {exc}"
+                ) from exc
 
+            if resp.status_code == 429 and attempt < max_attempts - 1:
+                retry_after = 0.0
+                header_val = resp.headers.get("retry-after")
+                if header_val:
+                    try:
+                        retry_after = float(header_val)
+                    except ValueError:
+                        retry_after = 0.0
+                if retry_after <= 0:
+                    match = re.search(r"try again in\s*([0-9]+(?:\.[0-9]+)?)s", resp.text, re.IGNORECASE)
+                    if match:
+                        retry_after = float(match.group(1))
+                wait_seconds = min(max(retry_after, 3.0 * (attempt + 1)), 25.0)
+                time.sleep(wait_seconds)
+                continue
+            break
+
+        assert resp is not None
         if resp.status_code >= 400:
             raise ProviderRequestError(
                 f"LLM provider ({self.name}) returned HTTP {resp.status_code}: {resp.text[:400]}"

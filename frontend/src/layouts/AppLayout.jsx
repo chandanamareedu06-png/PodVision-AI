@@ -8,6 +8,7 @@ import {
   HelpCircle,
   Image as ImageIcon,
   LayoutDashboard,
+  Library,
   LogOut,
   Menu,
   Presentation,
@@ -26,6 +27,7 @@ const NAV_GROUPS = [
     label: 'Core',
     items: [
       { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true },
+      { to: '/my-podcasts', label: 'My Podcasts', icon: Library },
       { to: '/upload', label: 'Upload Podcast', icon: Upload },
     ],
   },
@@ -50,6 +52,7 @@ const NAV_GROUPS = [
 
 const ROUTE_TITLES = [
   { prefix: '/dashboard', title: 'Dashboard' },
+  { prefix: '/my-podcasts', title: 'My Podcasts' },
   { prefix: '/upload', title: 'Upload Podcast' },
   { prefix: '/podcasts', title: 'Podcast Workspace' },
   { prefix: '/transcript', title: 'Transcript' },

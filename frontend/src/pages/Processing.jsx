@@ -14,7 +14,11 @@ import {
 } from 'lucide-react';
 import { Alert, Button, Card, CardHeader, Loader, StatusBadge } from '../components/index.js';
 import { useToast } from '../hooks/useToast.js';
-import { fetchAudioStatus, startAudioProcessing } from '../services/index.js';
+import {
+  TRANSCRIPTION_LANGUAGES,
+  fetchAudioStatus,
+  startAudioProcessing,
+} from '../services/index.js';
 import {
   EpisodeSelectionEmptyState,
   WorkspaceHeader,
@@ -58,6 +62,7 @@ export function Processing() {
   const { podcastId } = podcastState;
 
   const [job, setJob] = useState(null);
+  const [retryLanguage, setRetryLanguage] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [error, setError] = useState(null);
@@ -104,12 +109,16 @@ export function Processing() {
     return () => window.clearInterval(timer);
   }, [error, job?.status, loadStatus, podcastId]);
 
-  async function handleStartOrRetry() {
+  async function handleStartOrRetry(overrideLanguage) {
     if (!podcastId) return;
     setIsStarting(true);
     setError(null);
     try {
-      const result = await startAudioProcessing({ podcastId });
+      const lang = typeof overrideLanguage === 'string' ? overrideLanguage : retryLanguage;
+      const result = await startAudioProcessing({
+        podcastId,
+        options: lang ? { language: lang } : {},
+      });
       setJob(result);
       toast.info('Processing requested', 'Tracking live job status from the backend.');
     } catch (err) {
@@ -216,6 +225,39 @@ export function Processing() {
                         onClick={handleStartOrRetry}
                       >
                         Retry Processing
+                      </Button>
+                    </div>
+                  </Alert>
+                )}
+
+                {job?.transcriptQuality && job.transcriptQuality.reliable === false && (
+                  <Alert variant="warning" title="Transcript unreliable — summary skipped">
+                    <p style={{ marginBottom: 'var(--space-3)' }}>
+                      {job.transcriptQuality.reason}
+                    </p>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)', alignItems: 'center' }}>
+                      <select
+                        aria-label="Language for re-transcription"
+                        className="pv-ws-select"
+                        style={{ minWidth: 190, maxWidth: 240, minHeight: 36 }}
+                        value={retryLanguage}
+                        onChange={(e) => setRetryLanguage(e.target.value)}
+                        disabled={isStarting}
+                      >
+                        {TRANSCRIPTION_LANGUAGES.map((item) => (
+                          <option key={item.code || 'auto'} value={item.code}>
+                            {item.label}
+                          </option>
+                        ))}
+                      </select>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={Play}
+                        loading={isStarting}
+                        onClick={() => handleStartOrRetry(retryLanguage)}
+                      >
+                        Re-process Audio
                       </Button>
                     </div>
                   </Alert>
@@ -380,6 +422,18 @@ export function Processing() {
                 <span className="pv-kv-row__key">Last Updated</span>
                 <span className="pv-kv-row__value text-xs">{formatDateTime(job?.updatedAt ?? podcastState.activePodcast?.updatedAt)}</span>
               </div>
+              {job?.language && (
+                <div className="pv-kv-row">
+                  <span className="pv-kv-row__key">Language</span>
+                  <span className="pv-kv-row__value text-xs">{job.language}</span>
+                </div>
+              )}
+              {job?.transcriptQuality?.status && (
+                <div className="pv-kv-row">
+                  <span className="pv-kv-row__key">Transcript Quality</span>
+                  <span className="pv-kv-row__value text-xs">{job.transcriptQuality.status}</span>
+                </div>
+              )}
               {job?.diarizationStatus && (
                 <div className="pv-kv-row">
                   <span className="pv-kv-row__key">Diarization</span>

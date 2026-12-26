@@ -50,6 +50,9 @@ class TranscriptSegment:
     text: str
     speaker: str | None = None
     confidence: float | None = None
+    avg_logprob: float | None = None
+    no_speech_prob: float | None = None
+    compression_ratio: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -263,19 +266,62 @@ class LLMProvider(ABC):
     ) -> dict[str, Any]:
         """Run a prompt and parse a structured JSON object response."""
 
-    def generate_summaries(self, transcript_text: str, title: str = "") -> SummaryBundle:
+    def generate_summaries(
+        self,
+        transcript_text: str,
+        title: str = "",
+        *,
+        language: str | None = None,
+        is_short_audio: bool = False,
+    ) -> SummaryBundle:
+        word_count = len((transcript_text or "").split())
+        concise_mode = is_short_audio or word_count < 80
+        lang_label = (language or "").strip()
+        lang_instruction = (
+            f"The transcript language is '{lang_label}'. Preserve the original meaning, "
+            "cultural context, names, and technical terms accurately. "
+            "If the transcript is in Telugu (or Telugu-English mixed speech), write a faithful "
+            "English summary preserving exact spoken intent without omitting key points or "
+            "mistranslating idioms. "
+            if lang_label and lang_label.lower() not in {"en", "english"}
+            else (
+                "If the transcript contains Telugu, Hindi, or code-switched speech, preserve "
+                "the exact original meaning, names, and facts without inventing commentary. "
+            )
+        )
+        if concise_mode:
+            length_spec = (
+                "This is a SHORT audio transcript. Keep summaries strictly proportional and concise:\n"
+                "- short: 1 concise factual sentence\n"
+                "- medium: 2-3 concise sentences covering the exact spoken points\n"
+                "- detailed: 1 focused paragraph capturing every real point mentioned (do NOT pad with filler or speculation)\n"
+                "- key_takeaways: 1-3 concrete points directly stated in the transcript."
+            )
+        else:
+            length_spec = (
+                "- short: 2-3 crisp sentences capturing the central topic and conclusion\n"
+                "- medium: 1 substantive paragraph synthesizing the main discussion points\n"
+                "- detailed: 2-4 clear paragraphs covering all major arguments, facts, names, and examples from start to finish\n"
+                "- key_takeaways: 3-6 specific, concrete takeaways grounded strictly in actual discussion points."
+            )
+
         system = (
-            "You are a podcast editor. Respond ONLY with a valid JSON object matching: "
+            "You are a precise podcast editor. Respond ONLY with a valid JSON object matching: "
             '{"short": str, "medium": str, "detailed": str, "key_takeaways": [str]}. '
-            "Base everything strictly on the supplied transcript."
+            "STRICT ACCURACY RULES:\n"
+            "1. Use ONLY information explicitly stated in the supplied transcript.\n"
+            "2. NEVER invent topics, speaker intentions, conclusions, gratitude, or sign-off commentary not supported by the text.\n"
+            "3. Never pad short clips with generic meta-commentary such as 'the episode is brief' or 'listeners are left with...'.\n"
+            f"4. {lang_instruction}"
         )
         user = (
-            f"Episode title: {title or 'Untitled Podcast'}\n\n"
-            f"Generate three summaries (short: 2-3 sentences, medium: 1 concise paragraph, "
-            f"detailed: 2-4 paragraphs covering all major points) plus 3-6 key_takeaways.\n\n"
-            f"Transcript:\n{transcript_text}"
+            f"Episode title: {title or 'Untitled Podcast'}\n"
+            f"Transcript word count: {word_count}\n"
+            f"Detected language: {lang_label or 'unknown'}\n\n"
+            f"Length guidelines:\n{length_spec}\n\n"
+            f"Complete transcript:\n{transcript_text}"
         )
-        data = self.complete_json(system_prompt=system, user_prompt=user, max_tokens=2048)
+        data = self.complete_json(system_prompt=system, user_prompt=user, max_tokens=3072, temperature=0.1)
         return SummaryBundle(
             short=str(data.get("short", "")).strip(),
             medium=str(data.get("medium", "")).strip(),
@@ -289,13 +335,15 @@ class LLMProvider(ABC):
         system = (
             "You are a podcast analyst. Respond ONLY with a valid JSON object matching: "
             '{"topics": [{"name": str, "description": str, "subtopics": [str], '
-            '"relevance_score": float}]}. Relevance scores are between 0.0 and 1.0.'
+            '"relevance_score": float}]}. Relevance scores are between 0.0 and 1.0. '
+            "Extract ONLY topics explicitly discussed in the transcript; never invent topics "
+            "or extrapolate from titles alone. Preserve original meaning for Telugu or multilingual speech."
         )
         user = (
-            "Extract the main topics and subtopics discussed in this transcript.\n\n"
+            "Extract the main topics and subtopics explicitly discussed in this complete transcript.\n\n"
             f"Transcript:\n{transcript_text}"
         )
-        data = self.complete_json(system_prompt=system, user_prompt=user, max_tokens=1536)
+        data = self.complete_json(system_prompt=system, user_prompt=user, max_tokens=1536, temperature=0.1)
         items: list[TopicItem] = []
         for raw in data.get("topics", []):
             if not isinstance(raw, dict) or not raw.get("name"):

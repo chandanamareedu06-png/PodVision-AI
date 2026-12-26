@@ -13,6 +13,7 @@ import { Alert, Badge, Button, Card, CardHeader, FormField } from '../components
 import { useToast } from '../hooks/useToast.js';
 import {
   SUPPORTED_AUDIO_EXTENSIONS,
+  TRANSCRIPTION_LANGUAGES,
   startAudioProcessing,
   uploadAudio,
   validateAudioFile,
@@ -28,6 +29,7 @@ export function Upload() {
   const [file, setFile] = useState(null);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [language, setLanguage] = useState('');
   const [autoProcess, setAutoProcess] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
   const [fileError, setFileError] = useState('');
@@ -92,7 +94,10 @@ export function Upload() {
       if (autoProcess) {
         setPhase('starting');
         try {
-          await startAudioProcessing({ podcastId });
+          await startAudioProcessing({
+            podcastId,
+            options: language ? { language } : {},
+          });
           toast.success('Upload complete', 'Processing job queued. Tracking live status.');
         } catch (processErr) {
           const info = getErrorPresentation(processErr, 'Unable to start processing.');
@@ -246,6 +251,29 @@ export function Upload() {
                 onChange={(e) => setDescription(e.target.value)}
                 disabled={isSubmitting}
               />
+            </div>
+
+            <div className="pv-field">
+              <label htmlFor="pv-audio-language" className="pv-field__label">
+                Spoken Language
+              </label>
+              <select
+                id="pv-audio-language"
+                className="pv-ws-select"
+                style={{ maxWidth: '100%' }}
+                value={language}
+                onChange={(e) => setLanguage(e.target.value)}
+                disabled={isSubmitting}
+              >
+                {TRANSCRIPTION_LANGUAGES.map((item) => (
+                  <option key={item.code || 'auto'} value={item.code}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+              <p className="pv-field__hint">
+                Keep Auto-detect for general use, or choose Telugu/English explicitly if background music confuses language detection.
+              </p>
             </div>
 
             <label

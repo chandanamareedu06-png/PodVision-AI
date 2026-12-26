@@ -3,6 +3,7 @@ export { ExportCenter } from './ExportCenter.jsx';
 export { Insights } from './Insights.jsx';
 export { Landing } from './Landing.jsx';
 export { Login } from './Login.jsx';
+export { MyPodcasts } from './MyPodcasts.jsx';
 export { Presentation } from './Presentation.jsx';
 export { Processing } from './Processing.jsx';
 export { Quiz } from './Quiz.jsx';
